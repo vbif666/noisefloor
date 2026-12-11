@@ -3,6 +3,7 @@
 Значения читаются из переменных окружения / файла .env (см. .env.example).
 """
 from pathlib import Path
+import logging
 import secrets
 
 from pydantic import Field, field_validator
@@ -11,6 +12,10 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = BASE_DIR / "data"
 DATA_DIR.mkdir(exist_ok=True)
+
+
+# Отпечатки uTLS с ключом X25519MLKEM768: другие xray на REALITY отвергает.
+VLESS_MLKEM_FINGERPRINTS = frozenset({"chrome", "safari", "firefox"})
 
 
 def _get_or_create_secret_key() -> str:
@@ -59,12 +64,27 @@ class Settings(BaseSettings):
     # (Hiddify, NekoBox, Karing) представляются как 1.8.0 и получают отказ:
     # «reality verification failed», у пользователя «сбой подключения».
     # Пустая строка - порог xray по умолчанию.
-    # Отпечаток TLS (uTLS) в ссылке клиента. Приветствие должно помещаться в один
-    # пакет мобильной сети (MSS 1300): второй пакет мобильный DPI глушит, и клиент
-    # «подключён» без трафика (на 147 так застревали все попытки). В uTLS, с
-    # которым собран xray 26.7, chrome, safari и firefox несут постквантовый ключ
-    # X25519MLKEM768: 1821, 1538 и 1890 байт. ios, edge и qq - 508 байт.
-    vless_fingerprint: str = Field(default="ios", pattern=r"^[a-z0-9_]+$")
+    # Отпечаток TLS (uTLS) в ссылке клиента. xray с v26.9.9 на REALITY отвергает
+    # приветствие без постквантового ключа X25519MLKEM768, и отключить это нельзя.
+    # Ключ есть только у chrome, safari и firefox. ios, edge, qq, android и random
+    # клиент получает «received real certificate» и не подключается.
+    # До v1.0.27 здесь стоял ios: приветствие 508 байт влезало в один пакет
+    # мобильной сети, а с ключом выходит 1.5-1.9 КБ, и второй пакет мобильный DPI
+    # глушил (на 147 так застревали все попытки). Теперь выбора нет, против DPI
+    # остаётся фрагментация TLS в клиенте.
+    vless_fingerprint: str = Field(default="chrome", pattern=r"^[a-z0-9_]+$")
+
+    @field_validator("vless_fingerprint")
+    @classmethod
+    def _fingerprint_with_mlkem(cls, value):
+        # Старый .env из .env.example задавал ios явно: с ним вход молча
+        # перестал бы пускать всех клиентов. Лучше заменить и сказать об этом.
+        if value not in VLESS_MLKEM_FINGERPRINTS:
+            logging.getLogger(__name__).warning(
+                "VLESS_FINGERPRINT=%s не принимает xray на REALITY (нет X25519MLKEM768), в ссылках будет chrome",
+                value)
+            return "chrome"
+        return value
     # VLESS за nginx на 443 (stream + ssl_preread): 443 занят сайтом, а на
     # нестандартных портах мобильный DPI режет приветствия, которые не влезают в
     # один пакет (на 147 с 8443 не проходило ни одной попытки). Тогда вход слушает
