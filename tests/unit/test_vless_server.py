@@ -258,12 +258,18 @@ class BusyPortTests(unittest.TestCase):
         self.assertEqual(data.port, 8443)
         self.assertIn("8443", data.notice)
 
-    def test_link_uses_compact_fingerprint(self):
-        # fp=chrome на 147 не проходил мобильную сеть: приветствие в два пакета.
+    def test_link_uses_mlkem_fingerprint(self):
+        # xray с v26.9.9 на REALITY отвергает приветствие без X25519MLKEM768 (ios, edge).
         link = fallback.client_link(self.config, fallback.new_client("a"), "203.0.113.1")
-        self.assertIn("fp=ios", link)
-        with mock.patch.object(fallback.settings, "vless_fingerprint", "edge"):
-            self.assertIn("fp=edge", fallback.client_link(self.config, fallback.new_client("a"), "203.0.113.1"))
+        self.assertIn("fp=chrome", link)
+        with mock.patch.object(fallback.settings, "vless_fingerprint", "firefox"):
+            self.assertIn("fp=firefox", fallback.client_link(self.config, fallback.new_client("a"), "203.0.113.1"))
+
+    def test_fingerprint_without_mlkem_becomes_chrome(self):
+        from app.config import Settings
+        with self.assertLogs("app.config", "WARNING"):
+            self.assertEqual(Settings(vless_fingerprint="ios").vless_fingerprint, "chrome")
+        self.assertEqual(Settings(vless_fingerprint="safari").vless_fingerprint, "safari")
 
     def test_link_behind_nginx_has_public_port(self):
         self.config.port = 8443
