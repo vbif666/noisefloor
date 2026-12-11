@@ -287,7 +287,8 @@ class DnsThroughCascadeTests(unittest.TestCase):
         out = {o["tag"]: o for o in config["outbounds"]}["dns-out"]
         self.assertEqual(out["settings"]["network"], "tcp")
         # Главное: наружу запрос идёт не сам по себе, а внутрь каскада.
-        self.assertEqual(out["proxySettings"]["tag"], "cascade-out")
+        self.assertEqual(out["streamSettings"]["sockopt"]["dialerProxy"], "cascade-out")
+        self.assertNotIn("proxySettings", out)
         rule = [r for r in config["routing"]["rules"] if "dns-in" in r.get("inboundTag", [])]
         self.assertEqual(rule[0]["outboundTag"], "dns-out")
 

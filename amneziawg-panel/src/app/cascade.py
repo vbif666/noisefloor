@@ -464,7 +464,7 @@ def build_xray_config(params: dict, dns_server: str = "1.1.1.1", split_ru_direct
         dns_rules.append({"type": "field", "inboundTag": ["dns-module", "dns-forward"], **route})
     elif dns_via_cascade():
         if balanced:
-            # proxySettings знает только конкретный исходящий, не балансировщик.
+            # dialerProxy знает только конкретный исходящий, не балансировщик.
             # Поэтому при нескольких релеях запрос идёт обычным UDP через
             # выбранный релей: важно лишь, что адрес сервера резолвер не увидит.
             dns_rules.append({"type": "field", "inboundTag": ["dns-in"], **route})
@@ -475,7 +475,8 @@ def build_xray_config(params: dict, dns_server: str = "1.1.1.1", split_ru_direct
                 "settings": {"network": "tcp", "address": dns_host, "port": dns_port},
                 # Запрос уходит не напрямую, а внутрь каскада — иначе смысл
                 # перехвата теряется: адрес сервера видел бы уже DNS-резолвер.
-                "proxySettings": {"tag": RELAY_TAG},
+                # Не proxySettings: xray с v26.9 его убрал и не стартует с ним.
+                "streamSettings": {"sockopt": {"dialerProxy": RELAY_TAG}},
             })
             dns_rules.append({"type": "field", "inboundTag": ["dns-in"], "outboundTag": "dns-out"})
 
