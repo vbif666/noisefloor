@@ -528,6 +528,7 @@ const SERVER_FIELDS = [
   ["cascade_sync_url", "f-cascade-sync-url", "Каскад", false, "text"],
   ["cascade_sync_token", "f-cascade-sync-token", "Каскад", false, "text"],
   ["cascade_all_down", "f-cascade-all-down", "Каскад", false, "text"],
+  ["cascade_direct_sites", "f-cascade-direct-sites", "Каскад", false, "text"],
   ["jc", "f-jc", "Обфускация", true, "number"],
   ["jmin", "f-jmin", "Обфускация", true, "number"],
   ["jmax", "f-jmax", "Обфускация", true, "number"],
@@ -595,7 +596,7 @@ function updateSaveBar() {
   if (!cascadeChecking) renderCascadeChecklist(lastCascadeStatus || {});
 }
 
-document.querySelectorAll("#server-form input").forEach((el) => {
+document.querySelectorAll("#server-form input, #server-form textarea").forEach((el) => {
   if (el.closest("#tunnels-list")) return;  // у протоколов своё сохранение
   el.addEventListener("input", updateSaveBar);
   el.addEventListener("change", updateSaveBar);

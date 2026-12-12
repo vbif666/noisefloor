@@ -52,6 +52,9 @@ body {
 
 body {
   margin: 0;
+  /* Длинная ссылка или ключ без пробелов иначе раздвигает блок шире экрана
+     телефона, и вместе с ним уезжают кнопки. */
+  overflow-wrap: break-word;
   background: var(--bg);
   color: var(--text);
   font-family: var(--font-body);
@@ -863,7 +866,23 @@ dialog {
   color: var(--text);
   padding: 0;
   width: min(480px, calc(100vw - 32px));
+  /* Высота по видимой области (dvh), а не по vh: на телефоне 100vh больше
+     экрана на высоту адресной строки, и кнопки внизу окна уходили за край.
+     Тело прокручивается, шапка и кнопки остаются на месте. */
+  max-height: calc(100vh - 24px);
+  max-height: calc(100dvh - 24px);
   box-shadow: var(--shadow-modal);
+}
+
+dialog[open],
+dialog[open] > form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+dialog[open] > form {
+  flex: 1 1 auto;
 }
 
 dialog::backdrop {
@@ -873,6 +892,8 @@ dialog::backdrop {
 
 .modal-header {
   display: flex;
+  flex-shrink: 0;
+  gap: 12px;
   align-items: center;
   justify-content: space-between;
   padding: 18px 22px;
@@ -885,12 +906,16 @@ dialog::backdrop {
 
 .modal-body {
   padding: 22px;
-  max-height: 70vh;
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .modal-footer {
   display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 10px;
   padding: 16px 22px;
@@ -1166,6 +1191,15 @@ canvas.chart-canvas {
     border-top: none;
   }
   .peer-actions { justify-content: flex-start; margin-top: 10px; }
+  /* iOS увеличивает страницу при фокусе на поле со шрифтом меньше 16px и
+     сам обратно не уменьшает: после ввода часть кнопок оказывалась за
+     правым краем экрана. */
+  input, select, textarea,
+  .field input, .field select, .field textarea { font-size: 16px; }
+  .toast-container { left: 16px; right: 16px; bottom: 16px; }
+  .toast { max-width: none; }
+  .modal-header, .modal-body, .modal-footer { padding-left: 16px; padding-right: 16px; }
+  dialog { width: calc(100vw - 16px); }
 }
 
 /* ==========================================================================
@@ -1312,4 +1346,10 @@ canvas.chart-canvas {
   color: var(--text);
   font-size: 13px;
   line-height: 1.45;
+}
+
+#f-cascade-direct-sites {
+  font-family: var(--font-mono);
+  resize: vertical;
+  min-height: 96px;
 }

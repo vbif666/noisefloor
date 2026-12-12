@@ -64,6 +64,7 @@ class ServerRead(BaseModel):
     cascade_synced_at: UtcDatetime | None = None
     cascade_relay_version: str | None = None
     cascade_all_down: str = "block"
+    cascade_direct_sites: str = ""
     jc: int
     jmin: int
     jmax: int
@@ -99,6 +100,7 @@ class ServerUpdate(BaseModel):
     cascade_sync_url: str | None = None
     cascade_sync_token: str | None = None
     cascade_all_down: Literal["block", "direct"] | None = None
+    cascade_direct_sites: str | None = Field(default=None, max_length=50000)
     jc: int | None = Field(default=None, ge=0, le=128)
     jmin: int | None = Field(default=None, ge=0)
     jmax: int | None = Field(default=None, ge=0)

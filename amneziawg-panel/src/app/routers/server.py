@@ -3,7 +3,7 @@ import platform
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
-from .. import canary, cascade, cascade_sync, config_sync, relays
+from .. import canary, cascade, cascade_sync, config_sync, direct_sites, relays
 from ..config import settings
 from ..database import get_db
 from ..obfuscation import random_obfuscation_profile
@@ -59,6 +59,12 @@ def update_server(
             cascade.parse_vless_url(cascade_url)
         except cascade.VlessParseError as exc:
             raise HTTPException(status_code=400, detail=f"Ссылка каскада: {exc}") from exc
+
+    if "cascade_direct_sites" in updates:
+        try:
+            updates["cascade_direct_sites"] = direct_sites.normalize_text(updates["cascade_direct_sites"])
+        except direct_sites.DirectSiteError as exc:
+            raise HTTPException(status_code=400, detail=f"Исключения из каскада: {exc}") from exc
 
     changed = {f for f, v in updates.items() if getattr(server, f) != v}
     for field, value in updates.items():

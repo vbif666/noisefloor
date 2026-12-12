@@ -42,7 +42,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from .config import DATA_DIR, settings
 from .fsutil import atomic_write
-from . import vk_direct
+from . import direct_sites, vk_direct
 
 XRAY_BIN = shutil.which("xray") or "/usr/local/bin/xray"
 CONFIG_PATH = DATA_DIR / "cascade-xray-config.json"
@@ -365,17 +365,19 @@ def _fallback_inbound(fallback: dict) -> dict:
     }
 
 
-def _fallback_rules(relay_route: dict, vk: bool = False) -> list[dict]:
+def _fallback_rules(relay_route: dict, vk: bool = False, direct: list[str] | tuple = ()) -> list[dict]:
     """Только через релей: тот маршрут, что и у пробы, он никогда не выпускает
     напрямую. Разделения по geoip здесь нет: клиент VLESS присылает имена, а не
     адреса, и решать по ним на сервере было бы нечем. Исключение - список VK
     (vk=True): он задан именами, и VK должен видеть российский адрес. Частные
     адреса и localhost закрыты раньше него. Имя, которое на релее разрешится в
-    локальный адрес, этими правилами не поймать: кроме localhost их не знает никто."""
+    локальный адрес, этими правилами не поймать: кроме localhost их не знает никто.
+    Свои исключения администратора (direct) - туда же, рядом со списком VK."""
     tagged = {"type": "field", "inboundTag": [FALLBACK_TAG]}
     return [
         {"ruleTag": "nf-vless-private", **tagged, "ip": list(FALLBACK_BLOCKED_IPS), "outboundTag": "block"},
         {"ruleTag": "nf-vless-local", **tagged, "domain": ["full:localhost"], "outboundTag": "block"},
+        *direct_sites.rules(list(direct), [FALLBACK_TAG], "-vless"),
         *(vk_direct.rules([FALLBACK_TAG], "-vless") if vk else []),
         {"ruleTag": "nf-vless", **tagged, **relay_route},
     ]
@@ -413,7 +415,12 @@ def _split_ru_rules(route: dict | None = None, vk: bool = False) -> list[dict]:
 
 def build_xray_config(params: dict, dns_server: str = "1.1.1.1", split_ru_direct: bool = False,
                       reserves: list[dict] | tuple = (), all_down: str = "block",
-                      fallback: dict | None = None) -> dict:
+                      fallback: dict | None = None, direct: list[str] | tuple = ()) -> dict:
+    # direct - свои исключения администратора, см. direct_sites.py.
+    direct = list(direct)
+    # Адреса в исключениях сравниваются с адресом, который получил клиент,
+    # как и geoip при разделении: имя от сниффинга не должно его подменять.
+    route_only = bool(split_ru_direct or direct)
     # Один релей без выпуска напрямую выбирать не из чего: конфиг и трафик
     # остаются ровно такими, как до появления списка.
     balanced = bool(reserves) or all_down == "direct"
@@ -484,7 +491,10 @@ def build_xray_config(params: dict, dns_server: str = "1.1.1.1", split_ru_direct
     # geoip:ru, иначе запрос к российскому резолверу ушёл бы мимо кэша.
     vk = vk_direct_enabled(split_ru_direct)
     split_rules = _split_ru_rules(route, vk=vk) if split_ru_direct else []
-    client_rules = [*split_rules[:1], *client_dns_rules, *split_rules[1:]]
+    # Свои исключения - после DNS и выше выученных исключений и geoip:ru:
+    # явное решение администратора важнее эвристики.
+    direct_rules = direct_sites.rules(direct, ["cascade-in"])
+    client_rules = [*split_rules[:1], *client_dns_rules, *direct_rules, *split_rules[1:]]
 
     return {
         **dns_block,
@@ -588,7 +598,7 @@ def build_xray_config(params: dict, dns_server: str = "1.1.1.1", split_ru_direct
                     # бы не с чем. Панель при этом ничего не резолвит, поэтому
                     # заглушка от DNS хоста на решение не влияет. Наш релей
                     # разбирает имя сам и резолвит его на своей стороне.
-                    **({"routeOnly": True} if split_ru_direct else {}),
+                    **({"routeOnly": True} if route_only else {}),
                 },
             },
             *dns_inbounds,
@@ -609,11 +619,11 @@ def build_xray_config(params: dict, dns_server: str = "1.1.1.1", split_ru_direct
         "routing": {
             # AsIs: имена не разрешаем. geoip сравнивается с адресом клиента,
             # см. routeOnly у входа cascade-in.
-            **({"domainStrategy": "AsIs"} if split_ru_direct else {}),
+            **({"domainStrategy": "AsIs"} if route_only else {}),
             **({"balancers": balancers} if balanced else {}),
             "rules": [
                 {"ruleTag": "nf-api", "type": "field", "inboundTag": ["api-in"], "outboundTag": "api"},
-                *(_fallback_rules(probe_route, vk=vk) if fallback else []),
+                *(_fallback_rules(probe_route, vk=vk, direct=direct) if fallback else []),
                 *client_rules,
                 {"ruleTag": "nf-default", "type": "field", "inboundTag": ["cascade-in"], **route},
                 # Проба обязана идти тем же путём, что и клиентский трафик,
@@ -738,7 +748,7 @@ def sync(server) -> str | None:
         partial_error = partial_error or _fallback_warning
         config = build_xray_config(parsed[0], dns_server, split_ru_direct=split,
                                    reserves=parsed[1:], all_down=all_down_mode(server),
-                                   fallback=wanted_fallback)
+                                   fallback=wanted_fallback, direct=direct_list(server))
         relay_hosts = {_relay_tag(i): p["host"] for i, p in enumerate(parsed)}
 
         # Ничего не поменялось — не трогаем работающий процесс: перезапуск
@@ -783,6 +793,18 @@ def sync(server) -> str | None:
                 "весь трафик идёт через каскад. Обновите образ панели: база кладётся в него при сборке."
             )
         return _tproxy_sockopt_error(log_offset) or partial_error or _split_warning(split)
+
+
+def direct_list(server) -> list[str]:
+    """Свои исключения из настроек. Сохраняются уже разобранными; испорченная
+    строка (правка базы руками) не должна ронять весь каскад."""
+    entries = []
+    for line in (getattr(server, "cascade_direct_sites", "") or "").splitlines():
+        try:
+            entries.append(direct_sites.normalize_entry(line))
+        except direct_sites.DirectSiteError:
+            continue
+    return list(dict.fromkeys(entries))
 
 
 def _split_warning(split: bool) -> str | None:
