@@ -35,6 +35,9 @@ class CascadeRelay(Base):
     synced_at = Column(DateTime, nullable=True)
     relay_version = Column(String(64), nullable=True)
     sync_cert_pin = Column(String(400), nullable=True)
+    # IPv6-адрес релея для связи с ним по IPv6 (см. app/relay_ipv6.py). Релей
+    # сообщает его сам в /api/sync, для старого релея вписывается руками.
+    ipv6 = Column(String(64), default="")
 
 
 class ServerConfig(Base):
@@ -105,6 +108,14 @@ class ServerConfig(Base):
     # (сайты недоступны, адрес сервера не светится). direct: выпускать с адреса
     # этого сервера (сайты открываются, но видят его адрес).
     cascade_all_down = Column(String(8), default="block", nullable=False)
+    # Связь с релеем по IPv6 (app/relay_ipv6.py): off, auto или on.
+    # cascade_relay_ipv6 повторяет адрес основного релея, как столбцы выше.
+    cascade_ipv6 = Column(String(8), default="off", nullable=False)
+    cascade_relay_ipv6 = Column(String(64), default="")
+    # Собственный IPv6 этого сервера из панели хостера: его проверка
+    # возвращает на интерфейс, если он пропал (ipv6_autofix).
+    host_ipv6 = Column(String(64), default="")
+    ipv6_autofix = Column(Boolean, default=True, nullable=False)
     relays = relationship(
         CascadeRelay, order_by=CascadeRelay.position, cascade="all, delete-orphan",
     )

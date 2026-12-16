@@ -258,6 +258,19 @@ def relay_urls(server) -> list[str]:
     return [url.strip() for url in urls if (url or "").strip()]
 
 
+def xray_relay_urls(server) -> list[str]:
+    """То же, что relay_urls, но с адресом, по которому xray идёт к релею на
+    самом деле: при связи по IPv6 вместо IPv4 из ссылки стоит IPv6 релея
+    (app/relay_ipv6.py). Сохранённые ссылки при этом не меняются."""
+    rows = getattr(server, "relays", None) or []
+    if not rows:
+        return relay_urls(server)
+    from . import relay_ipv6
+
+    urls = [relay_ipv6.xray_url(server, r) for r in rows]
+    return [url.strip() for url in urls if (url or "").strip()]
+
+
 def all_down_mode(server) -> str:
     mode = getattr(server, "cascade_all_down", "block")
     return mode if mode in ALL_DOWN_MODES else "block"
@@ -706,7 +719,7 @@ def sync(server) -> str | None:
     global _proc, _last_config, _wanted, _running_relays, _fallback_warning
     with _lock:
         _fallback_warning = None
-        urls = relay_urls(server)
+        urls = xray_relay_urls(server)
         if not getattr(server, "cascade_enabled", False) or not urls:
             _wanted = False
             _stop_locked()

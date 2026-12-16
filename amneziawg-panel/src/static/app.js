@@ -529,6 +529,10 @@ const SERVER_FIELDS = [
   ["cascade_sync_token", "f-cascade-sync-token", "Каскад", false, "text"],
   ["cascade_all_down", "f-cascade-all-down", "Каскад", false, "text"],
   ["cascade_direct_sites", "f-cascade-direct-sites", "Каскад", false, "text"],
+  ["cascade_ipv6", "f-cascade-ipv6", "Каскад", false, "text"],
+  ["cascade_relay_ipv6", "f-cascade-relay-ipv6", "Каскад", false, "text"],
+  ["host_ipv6", "f-host-ipv6", "Каскад", false, "text"],
+  ["ipv6_autofix", "f-ipv6-autofix", "Каскад", false, "checkbox"],
   ["jc", "f-jc", "Обфускация", true, "number"],
   ["jmin", "f-jmin", "Обфускация", true, "number"],
   ["jmax", "f-jmax", "Обфускация", true, "number"],
@@ -596,7 +600,7 @@ function updateSaveBar() {
   if (!cascadeChecking) renderCascadeChecklist(lastCascadeStatus || {});
 }
 
-document.querySelectorAll("#server-form input, #server-form textarea").forEach((el) => {
+document.querySelectorAll("#server-form input, #server-form textarea, #server-form select").forEach((el) => {
   if (el.closest("#tunnels-list")) return;  // у протоколов своё сохранение
   el.addEventListener("input", updateSaveBar);
   el.addEventListener("change", updateSaveBar);
@@ -653,7 +657,8 @@ $("discard-btn").addEventListener("click", () => {
   if (currentServer) fillServerForm(currentServer, { reset: true });
 });
 
-const isCascadeField = (field) => field.startsWith("cascade_") || field === "split_ru_direct";
+const isCascadeField = (field) => field.startsWith("cascade_") || field === "split_ru_direct"
+  || field === "host_ipv6" || field === "ipv6_autofix";
 
 // Сохранить изменённые поля (все или только подходящие под only) и сразу
 // применить. Несохранённые правки в остальных блоках остаются в форме.
@@ -683,6 +688,7 @@ async function saveServer(only = null) {
     if (changed.some(([field]) => isCascadeField(field))) {
       await checkCascade({ quiet: true });
     }
+    if (changed.some(([field]) => field.includes("ipv6"))) await loadIpv6Status();
     return true;
   } catch (err) {
     showToast(err.message, true);
@@ -780,6 +786,76 @@ $("restart-btn").addEventListener("click", () => {
   );
 });
 
+/* Связь с релеем по IPv6: проверка и починка (relay_ipv6.py). */
+function renderIpv6Status(st) {
+  const box = $("ipv6-status");
+  if (!box) return;
+  const yesNo = (v) => (v === true ? "да" : v === false ? "нет" : "—");
+  const lines = [];
+  if (st.mode === "off") {
+    lines.push("выключено: к релею по IPv4");
+  } else {
+    lines.push(st.ok ? "<strong>IPv6 работает</strong>" : "<strong>IPv6 не работает</strong>");
+  }
+  lines.push(`адреса этого сервера: ${escapeHtml(st.host_addresses.join(", ") || "нет")}`
+    + `  ·  маршрут по умолчанию: ${yesNo(st.default_route)}`);
+  if (st.own_address) {
+    lines.push(`вписанный адрес ${escapeHtml(st.own_address)}: ${st.own_present ? "на месте" : "не на интерфейсе"}`);
+  }
+  for (const r of st.relays || []) {
+    const name = `${r.primary ? "основной" : "резервный"} ${escapeHtml(r.host || "")}`;
+    if (!r.address) {
+      lines.push(`${name}: IPv6 неизвестен`);
+      continue;
+    }
+    const parts = [`${name} → ${escapeHtml(r.address)}`];
+    if (r.vless_ok !== null) parts.push(`VLESS ${r.vless_ok ? "ok" : "нет"}`);
+    if (r.sync_ok !== null) parts.push(`синхронизация ${r.sync_ok ? "ok" : "нет"}`);
+    if (r.latency_ms !== null) parts.push(`${r.latency_ms} мс`);
+    parts.push(r.via_ipv6 ? "трафик идёт по IPv6" : "трафик идёт по IPv4");
+    lines.push(parts.join("  ·  "));
+  }
+  for (const p of st.problems || []) lines.push(`<span class="is-error">⚠ ${escapeHtml(p)}</span>`);
+  if (st.repair) {
+    const r = st.repair;
+    const what = r.ok ? (r.actions.join("; ") || "чинить было нечего") : r.error;
+    lines.push(`починка ${timeAgo(new Date(r.at))}: ${escapeHtml(what || "")}`);
+  }
+  if (st.mode !== "off" && !st.ok) {
+    lines.push(`на хосте: <code>${escapeHtml(st.fix_command)}</code>`);
+  }
+  if (st.checked_at) lines.push(`проверено ${timeAgo(new Date(st.checked_at))}`);
+  box.innerHTML = lines.map((l) => `<div>${l}</div>`).join("");
+}
+
+async function loadIpv6Status() {
+  try {
+    renderIpv6Status(await api("/server/cascade/ipv6"));
+  } catch (err) {
+    console.error("ipv6 status failed", err);
+  }
+}
+
+for (const [id, path, done] of [
+  ["ipv6-check-btn", "/server/cascade/ipv6/check", "Проверено"],
+  ["ipv6-repair-btn", "/server/cascade/ipv6/repair", "Починка выполнена"],
+]) {
+  $(id).addEventListener("click", async () => {
+    const btn = $(id);
+    btn.disabled = true;
+    try {
+      const st = await api(path, { method: "POST" });
+      renderIpv6Status(st);
+      showToast(st.mode === "off" || st.ok ? done : `${done}: ${st.problems[0] || "IPv6 не работает"}`,
+        st.mode !== "off" && !st.ok);
+    } catch (err) {
+      showToast(err.message, true);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+}
+
 function renderCascadeRelays(c) {
   const box = $("cascade-relays");
   if (!box) return;
@@ -791,6 +867,7 @@ function renderCascadeRelays(c) {
   box.innerHTML = reserves.map((r) => {
     const parts = [escapeHtml(r.host || "ждёт параметры")];
     if (r.sni) parts.push(`sni ${escapeHtml(r.sni)}`);
+    if (r.ipv6) parts.push(`IPv6 ${escapeHtml(r.ipv6)}${r.via_ipv6 ? " (используется)" : ""}`);
     if (r.active) parts.push("сейчас через него");
     if (r.sync_error) parts.push(`синхронизация: ${escapeHtml(r.sync_error)}`);
     return `<div>${parts.join("  ·  ")} <button type="button" class="btn btn-sm" data-relay-delete="${Number(r.id)}">Удалить</button></div>`;
@@ -820,9 +897,10 @@ $("relay-add-btn").addEventListener("click", async () => {
         vless_url: $("f-relay-vless").value.trim(),
         sync_url: $("f-relay-sync-url").value.trim(),
         sync_token: $("f-relay-sync-token").value.trim(),
+        ipv6: $("f-relay-ipv6").value.trim(),
       }),
     }));
-    for (const id of ["f-relay-vless", "f-relay-sync-url", "f-relay-sync-token"]) $(id).value = "";
+    for (const id of ["f-relay-vless", "f-relay-sync-url", "f-relay-sync-token", "f-relay-ipv6"]) $(id).value = "";
     showToast("Резервный релей добавлен");
   } catch (err) {
     showToast(err.message, true);
@@ -1453,6 +1531,7 @@ async function pollStatus() {
   } catch (err) {
     console.error("cascade status poll failed", err);
   }
+  await loadIpv6Status();
 
   await loadTrafficHistory();
 }

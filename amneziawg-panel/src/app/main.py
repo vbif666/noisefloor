@@ -6,7 +6,7 @@ from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import awg_supervisor, backup, bootstrap, canary, cascade, cascade_sync, config_sync, notify, relays, self_update, traffic_history, vless_server
+from . import awg_supervisor, backup, bootstrap, canary, cascade, cascade_sync, config_sync, notify, relay_ipv6, relays, self_update, traffic_history, vless_server
 from .config import settings
 from .database import Base, SessionLocal, engine, run_migrations
 from .models import ServerConfig, Tunnel
@@ -38,6 +38,7 @@ _awg_supervisor_stop = threading.Event()
 _canary_stop = threading.Event()
 _backup_stop = threading.Event()
 _cascade_sync_stop = threading.Event()
+_relay_ipv6_stop = threading.Event()
 _notify_stop = threading.Event()
 _self_update_stop = threading.Event()
 
@@ -85,6 +86,9 @@ async def lifespan(app: FastAPI):
     # Синхронизация с релеем: подтягивает его SNI и camouflage dest, чтобы
     # их не приходилось держать одинаковыми на двух серверах руками.
     threading.Thread(target=cascade_sync.run, args=(_cascade_sync_stop,), daemon=True).start()
+    # Связь с релеем по IPv6: проверка раз в минуту, починка адреса и
+    # переключение xray между IPv6 и IPv4 в режиме auto.
+    threading.Thread(target=relay_ipv6.run, args=(_relay_ipv6_stop,), daemon=True).start()
     # Проверка собственных обновлений: раз в шесть часов спрашивает, не
     # вышла ли новая версия, и показывает это в панели. Само обновление
     # делает хостовый агент по запросу администратора.
@@ -100,6 +104,7 @@ async def lifespan(app: FastAPI):
         _canary_stop.set()
         _backup_stop.set()
         _cascade_sync_stop.set()
+        _relay_ipv6_stop.set()
         _self_update_stop.set()
         _notify_stop.set()
 

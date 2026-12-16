@@ -3,12 +3,14 @@ import platform
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
-from .. import canary, cascade, cascade_sync, config_sync, direct_sites, relays
+from .. import canary, cascade, cascade_sync, config_sync, direct_sites, relay_ipv6, relays
 from ..config import settings
 from ..database import get_db
 from ..obfuscation import random_obfuscation_profile
 from ..models import CascadeRelay
-from ..schemas import ApplyResult, CascadeStatus, RelayCreate, RelayStatus, ServerRead, ServerUpdate
+from ..schemas import (
+    ApplyResult, CascadeStatus, Ipv6Status, RelayCreate, RelayStatus, ServerRead, ServerUpdate,
+)
 from ..security import get_current_admin
 
 router = APIRouter()
@@ -27,6 +29,9 @@ RESTART_FIELDS = frozenset({
     "jc", "jmin", "jmax", "s1", "s2", "s3", "s4",
     "h1", "h2", "h3", "h4", "i1", "i2", "i3", "i4", "i5",
 })
+
+
+IPV6_FIELDS = frozenset({"cascade_ipv6", "cascade_relay_ipv6", "host_ipv6", "ipv6_autofix"})
 
 
 @router.put("", response_model=ServerRead)
@@ -66,6 +71,13 @@ def update_server(
         except direct_sites.DirectSiteError as exc:
             raise HTTPException(status_code=400, detail=f"Исключения из каскада: {exc}") from exc
 
+    for field in ("cascade_relay_ipv6", "host_ipv6"):
+        if field in updates:
+            try:
+                updates[field] = relay_ipv6.normalize_address(updates[field] or "")
+            except relay_ipv6.Ipv6Error as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     changed = {f for f, v in updates.items() if getattr(server, f) != v}
     for field, value in updates.items():
         setattr(server, field, value)
@@ -86,6 +98,10 @@ def update_server(
     # на клиентские конфиги, а каскад и внешний интерфейс — на xray и
     # правила, которые переставляются без перезапуска туннеля. Раньше
     # перезапуск был на каждое сохранение, даже на смену токена релея.
+    # Режим и адреса IPv6 решают, куда xray пойдёт к релею: проверяем до
+    # сборки его конфига, иначе в режиме auto он минуту шёл бы по-старому.
+    if changed & IPV6_FIELDS:
+        relay_ipv6.refresh(server)
     restart = bool(changed & RESTART_FIELDS)
     # MTU у дополнительных протоколов общий с основным.
     restart_tunnels = frozenset(t.protocol for t in config_sync.get_tunnels(db)) if "mtu" in changed else frozenset()
@@ -159,7 +175,7 @@ def cascade_verify_now(db: Session = Depends(get_db), _admin: str = Depends(get_
     return cascade_status(db=db, _admin=_admin)
 
 
-def _relay_status(relay: CascadeRelay, active_host: str | None) -> RelayStatus:
+def _relay_status(server, relay: CascadeRelay, active_host: str | None) -> RelayStatus:
     params: dict = {}
     if (relay.vless_url or "").strip():
         try:
@@ -178,7 +194,9 @@ def _relay_status(relay: CascadeRelay, active_host: str | None) -> RelayStatus:
         sync_error=relay.sync_error,
         synced_at=relay.synced_at,
         version=relay.relay_version,
-        active=bool(host) and host == active_host,
+        active=bool(active_host) and active_host in (host, relay.ipv6),
+        ipv6=relay.ipv6 or None,
+        via_ipv6=relay_ipv6.use_ipv6(server, relay),
     )
 
 
@@ -208,8 +226,15 @@ def add_relay(
         except cascade_sync.SyncError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    try:
+        ipv6 = relay_ipv6.normalize_address(payload.ipv6)
+    except relay_ipv6.Ipv6Error as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     relays.pull_primary(db, server)
-    relays.add_reserve(db, server, vless_url, sync_url, sync_token)
+    relays.add_reserve(db, server, vless_url, sync_url, sync_token, ipv6)
+    if ipv6:
+        relay_ipv6.refresh(server)
     config_sync.apply_current_config(db)
     return cascade_status(db=db, _admin=_admin)
 
@@ -252,7 +277,7 @@ def cascade_status(db: Session = Depends(get_db), _admin: str = Depends(get_curr
     return CascadeStatus(
         enabled=server.cascade_enabled,
         configured=bool(cascade.relay_urls(server)),
-        relays=[_relay_status(r, active_host) for r in server.relays],
+        relays=[_relay_status(server, r, active_host) for r in server.relays],
         all_down=cascade.all_down_mode(server),
         intercept_suspended=cascade.intercept_suspended(server),
         running=cascade.is_running(),
@@ -284,3 +309,65 @@ def cascade_status(db: Session = Depends(get_db), _admin: str = Depends(get_curr
         kernel=platform.release(),
         kernel_supports_tproxy=cascade.kernel_supports_tproxy(),
     )
+
+
+def _ipv6_status(server) -> Ipv6Status:
+    state = relay_ipv6.status()
+    addresses = [a["address"] for a in state["host_addresses"]]
+    own = (server.host_ipv6 or "").strip() or None
+    checks = []
+    for relay in server.relays:
+        info = state["relays"].get(relay.id) or {}
+        params: dict = {}
+        try:
+            params = cascade.parse_vless_url(relay.vless_url) if (relay.vless_url or "").strip() else {}
+        except cascade.VlessParseError:
+            params = {}
+        checks.append({
+            "id": relay.id,
+            "primary": relay.position == 0,
+            "host": params.get("host") or cascade_sync.host_of(relay.sync_url) or None,
+            "address": relay.ipv6 or None,
+            "vless_ok": info.get("vless_ok"),
+            "sync_ok": info.get("sync_ok"),
+            "ok": bool(info.get("ok")),
+            "latency_ms": info.get("latency_ms"),
+            "error": info.get("error") or (None if relay.ipv6 else "IPv6-адрес релея неизвестен"),
+            "via_ipv6": relay_ipv6.use_ipv6(server, relay),
+        })
+    with_v6 = [c for c in checks if c["address"]]
+    # Без адреса закреплять нечего: --persist его требует.
+    fix = f"sudo noisefloor-ipv6 fix --address {own} --persist" if own else "sudo noisefloor-ipv6 fix"
+    return Ipv6Status(
+        mode=relay_ipv6.mode(server),
+        checked_at=state["checked_at"],
+        host_addresses=addresses,
+        default_route=state["default_route"],
+        own_address=own,
+        own_present=(own in addresses) if own else None,
+        autofix=bool(server.ipv6_autofix),
+        ok=bool(with_v6) and all(c["ok"] for c in with_v6),
+        relays=checks,
+        problems=relay_ipv6.problems(server, state) if state["checked_at"] else [],
+        repair=state["repair"],
+        fix_command=fix,
+    )
+
+
+@router.get("/cascade/ipv6", response_model=Ipv6Status)
+def ipv6_status(db: Session = Depends(get_db), _admin: str = Depends(get_current_admin)):
+    return _ipv6_status(config_sync.get_server(db))
+
+
+@router.post("/cascade/ipv6/check", response_model=Ipv6Status)
+def ipv6_check_now(db: Session = Depends(get_db), _admin: str = Depends(get_current_admin)):
+    """Проверка по кнопке; при включённой починке - и починка."""
+    relay_ipv6.check_and_fix(db)
+    return _ipv6_status(config_sync.get_server(db))
+
+
+@router.post("/cascade/ipv6/repair", response_model=Ipv6Status)
+def ipv6_repair_now(db: Session = Depends(get_db), _admin: str = Depends(get_current_admin)):
+    """Починка по кнопке, даже если автоматическая выключена."""
+    relay_ipv6.check_and_fix(db, force_repair=True)
+    return _ipv6_status(config_sync.get_server(db))

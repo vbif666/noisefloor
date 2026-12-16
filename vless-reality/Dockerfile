@@ -69,4 +69,4 @@ ENTRYPOINT ["dumb-init", "--"]
 # Только HTTPS. tls_serve выпускает сертификат в томе данных, раз в 6 часов
 # проверяет срок и перед истечением перевыпускает его (с тем же ключом) без
 # перезапуска.
-CMD ["sh", "-c", "exec python -m tls_serve app:app 0.0.0.0 \"${PANEL_PORT}\" \"$DATA_DIR/tls\""]
+CMD ["sh", "-c", "exec python -m tls_serve app:app :: \"${PANEL_PORT}\" \"$DATA_DIR/tls\""]

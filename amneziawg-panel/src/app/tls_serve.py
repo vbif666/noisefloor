@@ -11,6 +11,7 @@ HTTPS-соединения сразу получают свежий сертиф
 Этот файл одинаковый в amneziawg-panel и vless-reality - правьте оба.
 """
 import os
+import socket
 import subprocess
 import sys
 import threading
@@ -71,11 +72,40 @@ def _watch(config: uvicorn.Config, tls_dir: str, stop: threading.Event) -> None:
             _log(f"проверка сертификата не удалась: {exc}; повторю через {CHECK_SECONDS} с")
 
 
+def dual_stack_socket(port: int) -> socket.socket | None:
+    """Сокет на [::] и 0.0.0.0 сразу. None, если IPv6 на хосте выключен: тогда
+    слушаем, как раньше, только IPv4."""
+    try:
+        sock = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
+    except OSError:
+        return None
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        # Явно, а не по sysctl bindv6only: при 1 IPv4 перестал бы доходить.
+        sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+        sock.bind(("::", port))
+    except OSError:
+        sock.close()
+        return None
+    sock.set_inheritable(True)
+    return sock
+
+
 def main(argv: list[str]) -> None:
     if len(argv) != 4:
         sys.exit("использование: tls_serve МОДУЛЬ:APP ХОСТ ПОРТ КАТАЛОГ_TLS")
     app, host, port, tls_dir = argv
     ensure_cert(tls_dir)
+    # ХОСТ "::" - IPv4 и IPv6 одним сокетом (релей: панель соседнего сервера
+    # может ходить к нему по IPv6), с откатом на 0.0.0.0 без IPv6.
+    sockets = None
+    if host == "::":
+        sock = dual_stack_socket(int(port))
+        if sock is None:
+            _log("IPv6 недоступен, слушаю только IPv4")
+            host = "0.0.0.0"
+        else:
+            sockets = [sock]
     config = uvicorn.Config(
         app, host=host, port=int(port),
         ssl_keyfile=str(Path(tls_dir) / "key.pem"),
@@ -86,7 +116,7 @@ def main(argv: list[str]) -> None:
     threading.Thread(target=_watch, args=(config, tls_dir, stop),
                      name="tls-renew", daemon=True).start()
     try:
-        server.run()
+        server.run(sockets=sockets)
     finally:
         stop.set()
 

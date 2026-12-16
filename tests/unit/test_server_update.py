@@ -19,6 +19,10 @@ class _Server:
     dns = "1.1.1.1"
     endpoint_host = "1.2.3.4"
     cascade_enabled = False
+    cascade_ipv6 = "off"
+    cascade_relay_ipv6 = ""
+    host_ipv6 = ""
+    ipv6_autofix = True
     cascade_vless_url = ""
     cascade_sync_url = ""
     cascade_sync_token = ""

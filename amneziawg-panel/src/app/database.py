@@ -36,6 +36,16 @@ _SERVER_CONFIG_MIGRATIONS = [
     ("header_protection_key", "ALTER TABLE server_config ADD COLUMN header_protection_key VARCHAR(64) DEFAULT ''"),
     ("cascade_all_down", "ALTER TABLE server_config ADD COLUMN cascade_all_down VARCHAR(8) NOT NULL DEFAULT 'block'"),
     ("cascade_direct_sites", "ALTER TABLE server_config ADD COLUMN cascade_direct_sites TEXT NOT NULL DEFAULT ''"),
+    ("cascade_ipv6", "ALTER TABLE server_config ADD COLUMN cascade_ipv6 VARCHAR(8) NOT NULL DEFAULT 'off'"),
+    ("cascade_relay_ipv6", "ALTER TABLE server_config ADD COLUMN cascade_relay_ipv6 VARCHAR(64) DEFAULT ''"),
+    ("host_ipv6", "ALTER TABLE server_config ADD COLUMN host_ipv6 VARCHAR(64) DEFAULT ''"),
+    ("ipv6_autofix", "ALTER TABLE server_config ADD COLUMN ipv6_autofix BOOLEAN NOT NULL DEFAULT 1"),
+]
+
+
+# Релеи каскада: IPv6-адрес для связи по IPv6.
+_RELAY_MIGRATIONS = [
+    ("ipv6", "ALTER TABLE cascade_relays ADD COLUMN ipv6 VARCHAR(64) DEFAULT ''"),
 ]
 
 
@@ -68,6 +78,7 @@ def run_migrations() -> None:
         ("peers", _PEER_MIGRATIONS),
         ("tunnels", _TUNNEL_MIGRATIONS),
         ("fallback_config", _FALLBACK_CONFIG_MIGRATIONS),
+        ("cascade_relays", _RELAY_MIGRATIONS),
     ):
         if table not in tables:
             continue  # свежая БД — create_all() уже создал таблицу с полным набором столбцов

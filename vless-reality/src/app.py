@@ -173,6 +173,10 @@ DEST_CHECK_ATTEMPTS = 3
 # проходит при новом dest, без него — нет.
 SNI_GRACE_SECONDS = 15 * 60
 PUBLIC_HOST = os.environ.get("PUBLIC_HOST", "")
+# IPv6 релея для панели соседнего сервера: она может ходить сюда по IPv6.
+# Пусто - берём глобальный адрес с интерфейса (контейнер в сети хоста);
+# "off" - не сообщать.
+PUBLIC_HOST_V6 = os.environ.get("PUBLIC_HOST_V6", "")
 LABEL = os.environ.get("LABEL", "vless-reality")
 # Имя переменной единое с панелью — ADMIN_USERNAME. Прежнее ADMIN_USER
 # оставлено синонимом, чтобы не сломать уже развёрнутые инсталляции:
@@ -287,7 +291,9 @@ def session_valid(cookie: str | None) -> bool:
 
 
 def _client_key(request: Request) -> str:
-    return request.client.host if request.client else "?"
+    host = request.client.host if request.client else "?"
+    # Сокет слушает IPv4 и IPv6 сразу: IPv4-клиент приходит как ::ffff:a.b.c.d.
+    return host[7:] if host.startswith("::ffff:") else host
 
 
 def login_blocked(request: Request) -> int:
@@ -1683,6 +1689,32 @@ def current_host() -> str:
         return "YOUR-SERVER-IP"
 
 
+def current_host_v6() -> str | None:
+    """Глобальный IPv6 этого сервера или None. Временные (privacy) и
+    устаревшие адреса не годятся: панель запомнит адрес надолго."""
+    import ipaddress
+
+    if PUBLIC_HOST_V6.strip().lower() == "off":
+        return None
+    if PUBLIC_HOST_V6.strip():
+        return PUBLIC_HOST_V6.strip().strip("[]")
+    try:
+        lines = Path("/proc/net/if_inet6").read_text().splitlines()
+    except OSError:
+        return None
+    for line in lines:
+        parts = line.split()
+        if len(parts) < 6 or parts[3] != "00":
+            continue
+        # 0x01 temporary, 0x08 dadfailed, 0x20 deprecated, 0x40 tentative
+        if int(parts[4], 16) & (0x01 | 0x08 | 0x20 | 0x40):
+            continue
+        addr = ipaddress.IPv6Address(int(parts[0], 16))
+        if addr.is_global:
+            return str(addr)
+    return None
+
+
 def human_bytes(n: int) -> str:
     for unit in ("B", "KB", "MB", "GB", "TB"):
         if n < 1024:
@@ -1783,6 +1815,7 @@ def api_sync():
         "label": LABEL,
         "codename": APP_CODENAME,
         "host": host,
+        "host_v6": current_host_v6(),
         "port": creds["vless_port"],
         "uuid": creds["uuid"],
         "public_key": creds["public_key"],

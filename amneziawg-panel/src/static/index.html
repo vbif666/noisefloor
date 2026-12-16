@@ -229,6 +229,50 @@
               </div>
             </div>
             <div class="field-group">
+              <span class="eyebrow">Связь с релеем по IPv6</span>
+              <p class="field-hint" style="margin-top:6px;">
+                Каскад и синхронизация ходят к релею по IPv6 вместо IPv4. Нужен IPv6 на
+                обоих серверах. <strong>Авто</strong> - по IPv6, пока проверка проходит,
+                иначе по IPv4; проверка идёт раз в минуту. Ссылки, канарейка и клиенты
+                от этого не меняются.
+              </p>
+              <div class="field-row">
+                <div class="field">
+                  <label for="f-cascade-ipv6">Режим</label>
+                  <select id="f-cascade-ipv6">
+                    <option value="off">Выключено (только IPv4)</option>
+                    <option value="auto">Авто (IPv6, при поломке IPv4)</option>
+                    <option value="on">Только IPv6</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="f-cascade-relay-ipv6">IPv6 основного релея</label>
+                  <input id="f-cascade-relay-ipv6" placeholder="релей сообщит сам" autocomplete="off" spellcheck="false" />
+                </div>
+              </div>
+              <div class="field-row">
+                <div class="field">
+                  <label for="f-host-ipv6">IPv6 этого сервера</label>
+                  <input id="f-host-ipv6" placeholder="из панели хостера, например 2001:db8::10" autocomplete="off" spellcheck="false" />
+                </div>
+                <div class="field" style="display:flex; align-items:flex-end;">
+                  <label for="f-ipv6-autofix" style="display:flex; align-items:center; gap:8px;">
+                    <input id="f-ipv6-autofix" type="checkbox" style="width:auto;" /> Чинить автоматически
+                  </label>
+                </div>
+              </div>
+              <p class="field-hint">
+                Починка возвращает на интерфейс адрес этого сервера, если он пропал
+                (DHCPv6 хостера не выдал). После перезагрузки сервера адрес вернётся в первую
+                минуту; закрепить его в настройках сети хоста - командой ниже.
+              </p>
+              <div id="ipv6-status" class="key-display" style="margin-top:6px;">—</div>
+              <div class="server-actions" style="margin-top:4px;">
+                <button type="button" id="ipv6-check-btn" class="btn btn-sm">Проверить IPv6</button>
+                <button type="button" id="ipv6-repair-btn" class="btn btn-sm">Починить</button>
+              </div>
+            </div>
+            <div class="field-group">
               <span class="eyebrow">Резервные релеи</span>
               <p class="field-hint" style="margin-top:6px;">
                 Xray каждые несколько секунд проверяет все релеи и ведёт новые
@@ -249,6 +293,10 @@
               <div class="field">
                 <label for="f-relay-vless">Или ссылка vless://</label>
                 <input id="f-relay-vless" placeholder="если синхронизация не нужна" autocomplete="off" />
+              </div>
+              <div class="field">
+                <label for="f-relay-ipv6">IPv6 релея</label>
+                <input id="f-relay-ipv6" placeholder="необязательно: релей с синхронизацией сообщит сам" autocomplete="off" spellcheck="false" />
               </div>
               <div class="server-actions" style="margin-top:4px;">
                 <button type="button" id="relay-add-btn" class="btn btn-sm">Добавить резервный релей</button>

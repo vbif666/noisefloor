@@ -65,6 +65,10 @@ class ServerRead(BaseModel):
     cascade_relay_version: str | None = None
     cascade_all_down: str = "block"
     cascade_direct_sites: str = ""
+    cascade_ipv6: str = "off"
+    cascade_relay_ipv6: str | None = ""
+    host_ipv6: str | None = ""
+    ipv6_autofix: bool = True
     jc: int
     jmin: int
     jmax: int
@@ -101,6 +105,10 @@ class ServerUpdate(BaseModel):
     cascade_sync_token: str | None = None
     cascade_all_down: Literal["block", "direct"] | None = None
     cascade_direct_sites: str | None = Field(default=None, max_length=50000)
+    cascade_ipv6: Literal["off", "auto", "on"] | None = None
+    cascade_relay_ipv6: str | None = Field(default=None, max_length=64)
+    host_ipv6: str | None = Field(default=None, max_length=64)
+    ipv6_autofix: bool | None = None
     jc: int | None = Field(default=None, ge=0, le=128)
     jmin: int | None = Field(default=None, ge=0)
     jmax: int | None = Field(default=None, ge=0)
@@ -129,6 +137,7 @@ class RelayCreate(BaseModel):
     vless_url: str = ""
     sync_url: str = ""
     sync_token: str = ""
+    ipv6: str = Field(default="", max_length=64)
 
 
 class RelayStatus(BaseModel):
@@ -144,6 +153,44 @@ class RelayStatus(BaseModel):
     synced_at: UtcDatetime | None = None
     version: str | None = None
     active: bool = False  # через него сейчас идёт трафик
+    ipv6: str | None = None
+    via_ipv6: bool = False  # xray и синхронизация идут к нему по IPv6
+
+
+class Ipv6RelayCheck(BaseModel):
+    id: int
+    primary: bool
+    host: str | None = None
+    address: str | None = None
+    vless_ok: bool | None = None
+    sync_ok: bool | None = None
+    ok: bool = False
+    latency_ms: float | None = None
+    error: str | None = None
+    via_ipv6: bool = False
+
+
+class Ipv6Repair(BaseModel):
+    at: UtcDatetime
+    ok: bool
+    actions: list[str] = []
+    error: str | None = None
+
+
+class Ipv6Status(BaseModel):
+    """Связь с релеем по IPv6 и что ей мешает (app/relay_ipv6.py)."""
+    mode: str = "off"
+    checked_at: UtcDatetime | None = None
+    host_addresses: list[str] = []
+    default_route: bool = False
+    own_address: str | None = None
+    own_present: bool | None = None  # None - адрес в настройках не вписан
+    autofix: bool = True
+    ok: bool = False  # все релеи с IPv6 отвечают по IPv6
+    relays: list[Ipv6RelayCheck] = []
+    problems: list[str] = []
+    repair: Ipv6Repair | None = None
+    fix_command: str = ""
 
 
 class CascadeStatus(BaseModel):

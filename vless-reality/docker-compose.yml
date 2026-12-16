@@ -22,6 +22,7 @@ services:
       REALITY_DEST: "${REALITY_DEST:-dl.google.com:443}"
       REALITY_SNI: "${REALITY_SNI:-}"
       PUBLIC_HOST: "${PUBLIC_HOST:-}"
+      PUBLIC_HOST_V6: "${PUBLIC_HOST_V6:-}"
       LABEL: "${LABEL:-vless-reality}"
       ADMIN_USERNAME: "${ADMIN_USERNAME:-admin}"
       ADMIN_PASSWORD: "${ADMIN_PASSWORD:-}"

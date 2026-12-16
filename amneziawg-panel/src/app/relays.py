@@ -28,6 +28,7 @@ PRIMARY_FIELDS = (
     ("synced_at", "cascade_synced_at"),
     ("relay_version", "cascade_relay_version"),
     ("sync_cert_pin", "cascade_sync_cert_pin"),
+    ("ipv6", "cascade_relay_ipv6"),
 )
 
 
@@ -63,7 +64,8 @@ def push_primary(server: ServerConfig) -> None:
         setattr(server, column, getattr(relay, field))
 
 
-def add_reserve(db, server: ServerConfig, vless_url: str, sync_url: str, sync_token: str) -> CascadeRelay:
+def add_reserve(db, server: ServerConfig, vless_url: str, sync_url: str, sync_token: str,
+                ipv6: str = "") -> CascadeRelay:
     # Резерв без основного не бывает: position 0 всегда занята, пусть и пустой
     # записью, иначе первый добавленный резерв стал бы основным.
     if primary(server) is None:
@@ -73,6 +75,7 @@ def add_reserve(db, server: ServerConfig, vless_url: str, sync_url: str, sync_to
         vless_url=vless_url,
         sync_url=sync_url,
         sync_token=sync_token,
+        ipv6=ipv6,
     )
     server.relays.append(relay)
     db.add(server)

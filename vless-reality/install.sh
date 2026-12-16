@@ -417,6 +417,14 @@ else
     warn "не удалось скачать tools/noisefloor — обновлять придётся вручную: docker compose pull && docker compose up -d"
 fi
 
+# noisefloor-ipv6: проверка и починка IPv6 хоста (связь панели с релеем по IPv6).
+if curl -fsSL "https://raw.githubusercontent.com/vbif666/noisefloor/master/tools/noisefloor-ipv6" -o /usr/local/bin/noisefloor-ipv6.tmp; then
+    mv /usr/local/bin/noisefloor-ipv6.tmp /usr/local/bin/noisefloor-ipv6
+    chmod +x /usr/local/bin/noisefloor-ipv6
+else
+    rm -f /usr/local/bin/noisefloor-ipv6.tmp
+fi
+
 # --- Итог -------------------------------------------------------------------
 
 echo

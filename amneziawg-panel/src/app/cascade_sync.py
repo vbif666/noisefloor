@@ -130,14 +130,18 @@ def make_pin_record(fingerprint: str, base_url: str) -> str:
     return f"{fingerprint}|{_endpoint(base_url)}"
 
 
-def _request(base_url: str, token: str, pinned: str) -> tuple[int, bytes, str]:
+def _request(base_url: str, token: str, pinned: str,
+             connect_host: str | None = None) -> tuple[int, bytes, str]:
+    """connect_host - куда соединяться на самом деле (IPv6 релея, см.
+    relay_ipv6). Отпечаток и заголовок Host при этом от адреса из настроек:
+    сертификат у релея один на оба адреса."""
     parsed = _normalise(base_url)
     path = (parsed.path or "") + SYNC_PATH
     context = ssl.create_default_context()
     context.check_hostname = False
     context.verify_mode = ssl.CERT_NONE
     conn = http.client.HTTPSConnection(
-        parsed.hostname, parsed.port or 443,
+        connect_host or parsed.hostname, parsed.port or 443,
         timeout=REQUEST_TIMEOUT_SECONDS, context=context,
     )
     try:
@@ -163,7 +167,8 @@ def _request(base_url: str, token: str, pinned: str) -> tuple[int, bytes, str]:
         conn.close()
 
 
-def fetch_params(base_url: str, token: str, pin_record: str = "") -> tuple[dict, str]:
+def fetch_params(base_url: str, token: str, pin_record: str = "",
+                 connect_host: str | None = None) -> tuple[dict, str]:
     """Спрашивает у релея его текущие параметры подключения.
 
     Возвращает (параметры, отпечаток сертификата релея)."""
@@ -171,7 +176,7 @@ def fetch_params(base_url: str, token: str, pin_record: str = "") -> tuple[dict,
         raise SyncError("Не указан токен синхронизации")
     pinned = _pin_for(pin_record, base_url)
     try:
-        code, body, fingerprint = _request(base_url, token, pinned)
+        code, body, fingerprint = _request(base_url, token, pinned, connect_host)
     except SyncError:
         raise
     except ssl.SSLError as exc:
@@ -262,13 +267,39 @@ def host_of(base_url: str) -> str:
     return urllib.parse.urlparse(base).hostname or ""
 
 
-def _fetch(sync_url: str, token: str, pin: str) -> tuple[dict, str, str] | SyncError:
+def _fetch(sync_url: str, token: str, pin: str,
+           connect_host: str | None = None) -> tuple[dict, str, str] | SyncError:
     """Ответ одного релея или ошибка. Без обращения к БД: работает в своём потоке."""
     try:
-        params, fingerprint = fetch_params(sync_url, token, pin)
+        try:
+            if connect_host:
+                params, fingerprint = fetch_params(sync_url, token, pin, connect_host=connect_host)
+            else:
+                params, fingerprint = fetch_params(sync_url, token, pin)
+        except SyncError as exc:
+            if not connect_host:
+                raise
+            # По IPv6 не вышло - параметры всё равно нужны, берём по IPv4.
+            # Почему IPv6 не работает, покажет проверка relay_ipv6.
+            try:
+                params, fingerprint = fetch_params(sync_url, token, pin)
+            except SyncError:
+                raise exc from None
+        # Ссылка всегда с адресом из настроек (IPv4): IPv6 подставляется только
+        # в конфиг xray, см. relay_ipv6.xray_url.
         return params, fingerprint, build_url(params, fallback_host=host_of(sync_url))
     except SyncError as exc:
         return exc
+
+
+def relay_ipv6_from(params: dict) -> str:
+    """IPv6 релея из его ответа; пусто, если релей не сообщил или адрес негодный."""
+    from . import relay_ipv6
+
+    try:
+        return relay_ipv6.normalize_address(str(params.get("host_v6") or ""))
+    except relay_ipv6.Ipv6Error:
+        return ""
 
 
 def _apply_answer(relay, answer: tuple[dict, str, str]) -> bool:
@@ -288,6 +319,12 @@ def _apply_answer(relay, answer: tuple[dict, str, str]) -> bool:
         relay.relay_version = str(relay_build.get("version") or "")[:64] or None
     if changed:
         relay.vless_url = new_url
+    # Релей знает свой IPv6 лучше, чем вписанный руками. Не сообщил (старая
+    # версия или IPv6 у него нет) - вписанное остаётся.
+    v6 = relay_ipv6_from(params) if isinstance(params, dict) else ""
+    if v6 and v6 != (relay.ipv6 or ""):
+        relay.ipv6 = v6
+        changed = True
     return changed
 
 
@@ -309,7 +346,10 @@ def sync_once(db) -> tuple[bool, str | None]:
 
     # Параллельно: сюда приходит сохранение настроек, и один лежащий релей с
     # таймаутом 10 с не должен умножаться на число релеев.
-    requests = [(r.sync_url, r.sync_token or "", r.sync_cert_pin or "") for r in targets]
+    from . import relay_ipv6
+
+    requests = [(r.sync_url, r.sync_token or "", r.sync_cert_pin or "",
+                 relay_ipv6.sync_connect_host(server, r)) for r in targets]
     with ThreadPoolExecutor(max_workers=len(requests)) as pool:
         answers = list(pool.map(lambda args: _fetch(*args), requests))
 
