@@ -51,9 +51,12 @@ docker run --rm \
 docker run --rm \
     -v "$PWD/tests/relay:/tests:ro" -v "$PWD/vless-reality/src:/src:ro" \
     -e PYTHONPATH=/src -e DATA_DIR=/tmp/relay-test -e ADMIN_PASSWORD=test \
-    --entrypoint python3 noisefloor-relay:dev \
-    -m unittest discover -s /tests -p 'test_*.py' -v
+    -w /src --entrypoint sh noisefloor-relay:dev \
+    -c "pip install -q httpx2 && python3 -m unittest discover -s /tests -p 'test_*.py' -v"
 ```
+
+`-w /src` обязателен: без него импортируется `app.py` из образа, а не ваш.
+`httpx2` нужен только тестам (`TestClient`), в образ он не входит.
 
 ### Приёмочный тест
 

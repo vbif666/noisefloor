@@ -1,0 +1,5 @@
+# Скрипты и исходники уходят в Linux-образы: CRLF ломает bash и shebang.
+* text=auto eol=lf
+*.png binary
+*.ico binary
+*.woff2 binary

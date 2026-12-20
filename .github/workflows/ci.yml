@@ -105,6 +105,15 @@ jobs:
             --entrypoint python3 "$PANEL_IMAGE:ci" \
             -m unittest discover -s /tests -p 'test_*.py'
 
+      # httpx2 нужен только TestClient, в рабочий образ он не входит.
+      - name: Юнит-тесты релея
+        run: |
+          docker run --rm \
+            -v "$PWD/tests/relay:/tests:ro" \
+            -e DATA_DIR=/tmp/relay-test -e ADMIN_PASSWORD=test \
+            --entrypoint sh "$RELAY_IMAGE:ci" \
+            -c "pip install -q httpx2 && python3 -m unittest discover -s /tests -p 'test_*.py'"
+
       # Приёмочный поднимает оба сервиса с нуля и проверяет, что через них
       # идёт настоящий трафик — до REALITY-рукопожатия включительно. Проверке
       # правил нужен dummy-интерфейс внутри контейнера, модуль грузим на хосте.
