@@ -229,6 +229,16 @@ def _tproxy_mode() -> bool:
     return intercept_mode() == "tproxy"
 
 
+def tunnel_dns(text: str | None) -> str:
+    """Первый DNS-сервер из настройки, пригодный внутри туннеля: через каскад
+    ходит только IPv4. Пустая строка, если такого нет."""
+    for entry in (text or "").split(","):
+        entry = entry.strip()
+        if entry and entry.count(":") < 2:  # два двоеточия бывают только в IPv6
+            return entry
+    return ""
+
+
 def dns_via_cascade() -> bool:
     """Заворачивать ли DNS клиентов в каскад (только режим redirect).
 
@@ -746,7 +756,7 @@ def sync(server) -> str | None:
             return bad[0]
         partial_error = f"Часть релеев пропущена: {'; '.join(bad)}" if bad else None
 
-        dns_server = (getattr(server, "dns", "") or "1.1.1.1").split(",")[0].strip()
+        dns_server = tunnel_dns(getattr(server, "dns", "")) or "1.1.1.1"
 
         # Разделение включают в панели, но работать оно может только при
         # наличии базы geoip. Если базы нет — собираем обычный конфиг (весь
@@ -1097,7 +1107,7 @@ def supervise(stop_event) -> None:
                 ok, error = verify()
                 _record(ok, error)
                 last_verify = now
-        except Exception:
+        except Exception as exc:
             # Надзиратель не имеет права падать: он последняя линия обороны.
             pass
         finally:

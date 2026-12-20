@@ -122,6 +122,14 @@ class PanelSideTests(unittest.TestCase):
         self.assertEqual(data["stage"], "stale")
         self.assertIs(data["hint"], canary.HINTS["stale"])
 
+    def test_ipv6_dns_is_not_given_to_ipv4_tunnel(self):
+        self._result(state="idle")
+        self.server.dns = "2001:4860:4860::8888, 198.51.100.53"
+        self.db.commit()
+        canary.sync(self.db)
+        config = json.loads(canary.CONFIG_PATH.read_text(encoding="utf-8"))
+        self.assertEqual(config["dns"], "198.51.100.53")
+
     def test_expected_ip_override(self):
         with mock.patch.object(canary.settings, "canary_expected_exit_ip", "192.0.2.1, 192.0.2.2"):
             self.assertEqual(canary.expected_exit_ips(self.server), ["192.0.2.1", "192.0.2.2"])

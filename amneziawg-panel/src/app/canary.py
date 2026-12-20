@@ -293,7 +293,7 @@ def build_config(peer: Peer, server: ServerConfig) -> dict:
         "conf": client_config(peer, server),
         "address": peer.address,
         "mtu": effective_mtu(server),
-        "dns": (server.dns or "").split(",")[0].strip(),
+        "dns": cascade.tunnel_dns(server.dns),
         "listen_port": server.listen_port,
         "expected_exit_ips": expected_exit_ips(server),
     }

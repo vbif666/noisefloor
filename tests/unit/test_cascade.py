@@ -28,6 +28,23 @@ VALID_URL = (
 )
 
 
+class TunnelDnsTests(unittest.TestCase):
+    """Через туннель ходит только IPv4, а поле DNS принимает любые адреса."""
+
+    def test_first_usable_address(self):
+        cases = {
+            "1.1.1.1, 8.8.8.8": "1.1.1.1",
+            "198.51.100.53:5353": "198.51.100.53:5353",
+            "2606:4700:4700::1111, 1.1.1.1": "1.1.1.1",
+            "[2606:4700:4700::1111]:53,1.1.1.1": "1.1.1.1",
+            "2606:4700:4700::1111": "",
+            "": "",
+            None: "",
+        }
+        for text, want in cases.items():
+            self.assertEqual(cascade.tunnel_dns(text), want, text)
+
+
 class ParseVlessUrlTests(unittest.TestCase):
     def test_parses_all_fields(self):
         p = cascade.parse_vless_url(VALID_URL)
