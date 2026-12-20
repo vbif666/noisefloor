@@ -1092,7 +1092,10 @@ def check_dest(dest: str, timeout: float = DEST_CHECK_TIMEOUT) -> dict:
     ctx = ssl.create_default_context()
     ctx.set_alpn_protocols(["h2", "http/1.1"])
     try:
-        family, _, _, _, sockaddr = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)[0]
+        # IPv4 вперёд: маршрутизатор SNI ходит только по нему, а нерабочий IPv6
+        # релея забраковал бы годный хост.
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        family, _, _, _, sockaddr = min(infos, key=lambda info: info[0] != socket.AF_INET)
     except Exception as exc:
         return {"host": host, "ok": False, "error": f"{type(exc).__name__}: {exc}"[:140]}
     best_ms = None

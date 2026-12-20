@@ -54,6 +54,37 @@ class HostV6Tests(unittest.TestCase):
             self.assertIsNone(app.current_host_v6())
 
 
+class ExitFamilyTests(unittest.TestCase):
+    def test_direct_exit_is_ipv4_only(self):
+        # Иначе на релее с IPv6 сайт с записью AAAA видит IPv6 релея, а панель
+        # ждёт его IPv4: канарейка краснеет, хотя каскад исправен.
+        config = app.build_config(make_creds(), NOW)
+        direct = next(o for o in config["outbounds"] if o["tag"] == "direct")
+        self.assertEqual(direct.get("settings", {}).get("domainStrategy"), "UseIPv4")
+
+
+class DestCheckTests(unittest.TestCase):
+    def test_broken_ipv6_does_not_reject_host(self):
+        # xray и маршрутизатор SNI доходят до хоста по IPv4, поэтому нерабочий
+        # IPv6 релея не повод браковать маскировку.
+        with socket.socket() as listener, socket.socket() as closed:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen(4)
+            listener.settimeout(0.5)
+            closed.bind(("127.0.0.1", 0))
+            infos = [
+                (socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("::1", closed.getsockname()[1], 0, 0)),
+                (socket.AF_INET, socket.SOCK_STREAM, 6, "", listener.getsockname()),
+            ]
+            with mock.patch.object(app.socket, "getaddrinfo", return_value=infos):
+                app.check_dest("dual.example:443", timeout=0.3)
+            try:
+                conn, _ = listener.accept()
+            except TimeoutError:
+                self.fail("до IPv4-адреса хоста проверка не дошла")
+            conn.close()
+
+
 class ClientKeyTests(unittest.TestCase):
     def test_v4_mapped_is_plain_ipv4(self):
         req = mock.Mock()
