@@ -303,6 +303,6 @@ def run(stop_event: threading.Event) -> None:
     while not stop_event.is_set():
         try:
             check()
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f"[self-update] ошибка проверки обновлений: {exc}")
         stop_event.wait(CHECK_INTERVAL_SECONDS)

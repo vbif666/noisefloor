@@ -344,8 +344,8 @@ def run(stop_event: threading.Event) -> None:
         db = SessionLocal()
         try:
             check_and_fix(db)
-        except Exception:
-            pass  # фоновая проверка не имеет права ронять панель
+        except Exception as exc:  # фоновая проверка не имеет права ронять панель
+            print(f"[relay-ipv6] ошибка проверки: {exc}")
         finally:
             db.close()
         if stop_event.wait(CHECK_INTERVAL_SECONDS):

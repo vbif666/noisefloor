@@ -1109,7 +1109,7 @@ def supervise(stop_event) -> None:
                 last_verify = now
         except Exception as exc:
             # Надзиратель не имеет права падать: он последняя линия обороны.
-            pass
+            print(f"[cascade] ошибка надзора: {exc}")
         finally:
             db.close()
 

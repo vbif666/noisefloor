@@ -395,8 +395,8 @@ def run(stop_event: threading.Event) -> None:
         db = SessionLocal()
         try:
             sync_once(db)
-        except Exception:
+        except Exception as exc:
             # Фоновая синхронизация не имеет права ронять панель.
-            pass
+            print(f"[cascade-sync] ошибка: {exc}")
         finally:
             db.close()
