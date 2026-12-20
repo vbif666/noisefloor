@@ -1,4 +1,4 @@
-# Скрипты и исходники уходят в Linux-образы: CRLF ломает bash и shebang.
+# РЎРєСЂРёРїС‚С‹ Рё РёСЃС…РѕРґРЅРёРєРё СѓС…РѕРґСЏС‚ РІ Linux-РѕР±СЂР°Р·С‹: CRLF Р»РѕРјР°РµС‚ bash Рё shebang.
 * text=auto eol=lf
 *.png binary
 *.ico binary
