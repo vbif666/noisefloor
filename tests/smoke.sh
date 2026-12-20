@@ -669,7 +669,14 @@ STUB
         | python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')"
 
     local body
-    body="$(python3 -c 'import json,sys; print(json.dumps({"cascade_enabled": True, "cascade_vless_url": sys.argv[1]}))' "$url")"
+    # CANARY_DNS: с кэшем DNS (он идёт вместе с XUDP) панель отвечает клиентам
+    # через свой резолвер, по умолчанию настоящий 1.1.1.1, и без этого стенд
+    # зависел бы от того, пускает ли сеть хоста к нему.
+    body="$(python3 -c 'import json,sys
+b = {"cascade_enabled": True, "cascade_vless_url": sys.argv[1]}
+if sys.argv[2]:
+    b["dns"] = sys.argv[2]
+print(json.dumps(b))' "$url" "${CANARY_DNS:-}")"
     curl -kfsS -o /dev/null -X PUT "https://127.0.0.1:$CANARY_PANEL_PORT/api/server" \
         -H "Authorization: Bearer $CANARY_TOKEN" -H 'Content-Type: application/json' -d "$body" \
         || { fail "панель не приняла ссылку на релей"; return 1; }
@@ -1324,9 +1331,9 @@ test_xudp() {
     test_xudp_stand "без XUDP" 80
     canary_cleanup
 
-    CANARY_PANEL_ENV="-e CASCADE_XUDP=true"
-    canary_stand xudp 60 || { CANARY_PANEL_ENV=; return; }
-    CANARY_PANEL_ENV=
+    CANARY_PANEL_ENV="-e CASCADE_XUDP=true" CANARY_DNS=5.5.77.10
+    canary_stand xudp 60 || { CANARY_PANEL_ENV= CANARY_DNS=; return; }
+    CANARY_PANEL_ENV= CANARY_DNS=
     test_xudp_stand "с XUDP" 9
 
     local got cached
