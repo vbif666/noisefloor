@@ -244,6 +244,7 @@ class HintTests(unittest.TestCase):
 
     def test_refinements(self):
         cases = {
+            ("exit_ip", "трафик выходит с 2001:db8::1, а не с адреса релея (198.51.100.9)"): "exit_ip_v6",
             ("exit_ip", "трафик выходит с 203.0.113.1, а не с адреса релея (198.51.100.9)"): "exit_ip_mismatch",
             ("exit_ip", "адрес выхода не определён: timeout"): "exit_ip",
             ("download", "скачивание вернуло HTTP 503"): "download_http",
