@@ -526,7 +526,10 @@ def build_config(creds: dict, now: datetime | None = None) -> dict:
             },
         ],
         "outbounds": [
-            {"protocol": "freedom", "tag": "direct"},
+            # Только IPv4: сниффинг отдаёт сюда имя, и на релее с IPv6 сайт с
+            # AAAA иначе увидел бы IPv6 релея вместо адреса, который ждёт панель.
+            # Имя при этом разрешает встроенный DNS xray (с WARP это DoH).
+            {"protocol": "freedom", "tag": "direct", "settings": {"domainStrategy": "UseIPv4"}},
             {"protocol": "blackhole", "tag": "block"},
         ],
         "routing": {
@@ -543,10 +546,6 @@ def build_config(creds: dict, now: datetime | None = None) -> dict:
     config["routing"]["rules"].extend(w_dns_rules + w_rules)
     if w_dns:
         config["dns"] = w_dns
-        # Без domainStrategy freedom резолвит системным DNS (резолверы
-        # хостера); UseIP отдаёт резолв встроенному DNS xray, то есть DoH.
-        direct = next(o for o in config["outbounds"] if o["tag"] == "direct")
-        direct["settings"] = {"domainStrategy": "UseIP"}
     return config
 
 

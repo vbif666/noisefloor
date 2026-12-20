@@ -14,6 +14,7 @@ os.environ.setdefault("ADMIN_PASSWORD", "test")
 
 import app  # noqa: E402
 import tls_serve  # noqa: E402
+from test_config_apply import NOW, make_creds  # noqa: E402
 
 # temporary (01), глобальный, deprecated (20), link-local.
 IF_INET6 = "\n".join([

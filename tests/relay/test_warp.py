@@ -126,7 +126,7 @@ class XrayPartsTests(unittest.TestCase):
         rule = next(r for r in cfg["routing"]["rules"] if r.get("inboundTag") == [app.WARP_DNS_TAG])
         self.assertEqual(rule["outboundTag"], "warp")
         direct = next(o for o in cfg["outbounds"] if o["tag"] == "direct")
-        self.assertEqual(direct["settings"]["domainStrategy"], "UseIP")
+        self.assertEqual(direct["settings"]["domainStrategy"], "UseIPv4")
         rules = cfg["routing"]["rules"]
         hijack = next(i for i, r in enumerate(rules) if r["outboundTag"] == "dns-hijack")
         self.assertEqual(rules[hijack]["port"], 53)
@@ -141,8 +141,6 @@ class XrayPartsTests(unittest.TestCase):
     def test_dns_off_keeps_system_resolver(self):
         cfg = app.build_config(warp_creds(dns=False), NOW)
         self.assertNotIn("dns", cfg)
-        direct = next(o for o in cfg["outbounds"] if o["tag"] == "direct")
-        self.assertNotIn("settings", direct)
         self.assertNotIn("dns", app.build_config(make_creds(), NOW))
 
     @unittest.skipUnless(Path(app.XRAY_BIN).exists(), "xray нет в окружении")

@@ -72,6 +72,29 @@ wait_for() {
 
 # ---------------------------------------------------------------- релей ----
 
+# Клиент VLESS+REALITY внутри контейнера релея: SOCKS на 127.0.0.1:29180.
+relay_client() {
+    local c="$1"
+    docker exec -i "$c" python3 - <<'PY' >/dev/null
+import json
+c = json.load(open("/data/creds.json"))
+json.dump({
+  "log": {"loglevel": "warning"},
+  "inbounds": [{"listen": "127.0.0.1", "port": 29180, "protocol": "socks",
+                "settings": {"udp": False}}],
+  "outbounds": [{"protocol": "vless", "settings": {"vnext": [{
+      "address": "127.0.0.1", "port": c["vless_port"],
+      "users": [{"id": c["uuid"], "flow": "xtls-rprx-vision", "encryption": "none"}]}]},
+    "streamSettings": {"network": "tcp", "security": "reality",
+      "realitySettings": {"serverName": c["sni"], "fingerprint": "chrome",
+                          "publicKey": c["public_key"], "shortId": c["short_id"]}}}],
+}, open("/tmp/probe.json", "w"))
+PY
+    docker exec -d "$c" sh -c "xray run -c /tmp/probe.json > /tmp/probe.log 2>&1"
+    wait_for 15 docker exec "$c" python3 -c \
+        'import socket; socket.create_connection(("127.0.0.1", 29180), 1)' || true
+}
+
 test_relay() {
     echo
     echo "VLESS-REALITY релей  ($RELAY_IMAGE)"
@@ -151,23 +174,7 @@ EOF
         && pass "xray запущен" || fail "xray не запущен"
 
     # --- главное: реально ли проходит трафик через VLESS+REALITY ---
-    docker exec -i "$c" python3 - <<'PY' >/dev/null
-import json
-c = json.load(open("/data/creds.json"))
-json.dump({
-  "log": {"loglevel": "warning"},
-  "inbounds": [{"listen": "127.0.0.1", "port": 29180, "protocol": "socks",
-                "settings": {"udp": False}}],
-  "outbounds": [{"protocol": "vless", "settings": {"vnext": [{
-      "address": "127.0.0.1", "port": c["vless_port"],
-      "users": [{"id": c["uuid"], "flow": "xtls-rprx-vision", "encryption": "none"}]}]},
-    "streamSettings": {"network": "tcp", "security": "reality",
-      "realitySettings": {"serverName": c["sni"], "fingerprint": "chrome",
-                          "publicKey": c["public_key"], "shortId": c["short_id"]}}}],
-}, open("/tmp/probe.json", "w"))
-PY
-    docker exec -d "$c" sh -c "xray run -c /tmp/probe.json > /tmp/probe.log 2>&1"
-    sleep 2
+    relay_client "$c"
 
     local code
     code="$(docker exec "$c" curl -s -o /dev/null -w '%{http_code}' --max-time 12 \
@@ -179,6 +186,67 @@ PY
         dim "--- лог сервера xray ---"; docker exec "$c" tail -15 /var/log/xray/access.log 2>/dev/null || true
         dim "--- лог клиента xray ---"; docker exec "$c" tail -15 /tmp/probe.log 2>/dev/null || true
     fi
+}
+
+relay_exit_cleanup() {
+    docker rm -f smoke-exit-web smoke-exit-relay >/dev/null 2>&1 || true
+    docker network rm smoke-exit-net >/dev/null 2>&1 || true
+}
+
+relay_exit_ip() {
+    got="$(docker exec smoke-exit-relay curl -sS -m 5 -x socks5h://127.0.0.1:29180 http://dual.example/ 2>&1 || true)"
+    [[ "$got" == ip=* ]]
+}
+
+# Релей с рабочим IPv6 и сайт с A и AAAA: сайт обязан увидеть IPv4 релея, его
+# ждут канарейка и все, кто вносил адрес релея в белые списки.
+test_relay_exit() {
+    echo
+    echo "Адрес выхода релея  ($RELAY_IMAGE)"
+    local got="" c=smoke-exit-relay
+    relay_exit_cleanup
+    trap 'relay_exit_cleanup; cleanup' EXIT
+    # Префикс не документационный: 2001:db8::/32 xray относит к частным адресам.
+    docker network create --ipv6 --subnet 5.5.79.0/24 --subnet 2a05:5:79::/64 smoke-exit-net >/dev/null
+    docker run -d --name smoke-exit-web --network smoke-exit-net --ip 5.5.79.10 --ip6 2a05:5:79::10 \
+        --entrypoint python3 "$RELAY_IMAGE" -c '
+import socket
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = ("ip=" + self.client_address[0].removeprefix("::ffff:")).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+class Server(ThreadingHTTPServer):
+    address_family = socket.AF_INET6
+    def server_bind(self):
+        self.socket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+        super().server_bind()
+Server(("::", 80), Handler).serve_forever()' >/dev/null
+    docker run -d --name "$c" --network smoke-exit-net --ip 5.5.79.20 --ip6 2a05:5:79::20 \
+        --add-host dual.example:5.5.79.10 --add-host dual.example:2a05:5:79::10 \
+        --add-host v6only.example:2a05:5:79::10 \
+        -e LABEL=smoke-exit -e PUBLIC_HOST=5.5.79.20 "$RELAY_IMAGE" >/dev/null
+    if ! wait_for 45 docker exec "$c" test -s /data/creds.json; then
+        fail "релей не поднялся"; docker logs "$c" 2>&1 | tail -20; relay_exit_cleanup; return
+    fi
+
+    # Контроль: без него проверка прошла бы и там, где IPv6 просто нет.
+    got="$(docker exec "$c" curl -6 -sS -m 5 --retry 5 --retry-connrefused http://dual.example/ 2>&1 || true)"
+    [ "$got" = "ip=2a05:5:79::20" ] && pass "контроль: у релея есть рабочий IPv6 до сайта" \
+        || fail "контроль: IPv6 на стенде не работает ($got)"
+
+    relay_client "$c"
+    wait_for 20 relay_exit_ip || true
+    [ "$got" = "ip=5.5.79.20" ] && pass "сайт с A и AAAA видит IPv4 релея" \
+        || fail "сайт видит не IPv4 релея: $got"
+    got="$(docker exec "$c" curl -sS -m 5 -x socks5h://127.0.0.1:29180 http://v6only.example/ 2>&1 || true)"
+    [ "$got" = "ip=2a05:5:79::20" ] && pass "сайт только с AAAA по-прежнему открывается" \
+        || fail "сайт только с AAAA не открылся: $got"
+    relay_exit_cleanup
+    trap cleanup EXIT
 }
 
 # ---------------------------------------------------------------- панель ----
@@ -2217,7 +2285,7 @@ echo "NOISEFLOOR · приёмочный тест"
 dim "рабочий каталог: $WORKDIR"
 
 case "${1:-}" in
-    --relay-only) test_relay ;;
+    --relay-only) test_relay; test_relay_exit ;;
     --panel-only) test_panel; test_rules; test_rules_supervision; test_install ;;
     --rules-only) test_rules; test_rules_supervision ;;
     --install-only) test_install ;;
@@ -2233,7 +2301,7 @@ case "${1:-}" in
     --notify-only) test_notify ;;
     --fallback-only) test_fallback ;;
     --telegram-install-only) test_install_telegram ;;
-    "")           test_relay; test_panel; test_rules; test_rules_supervision; test_install; test_canary; test_failover; test_rotation; test_mtu; test_split; test_xudp; test_ipv6; test_selfcheck; test_rollback; test_notify; test_fallback; test_install_telegram ;;
+    "")           test_relay; test_relay_exit; test_panel; test_rules; test_rules_supervision; test_install; test_canary; test_failover; test_rotation; test_mtu; test_split; test_xudp; test_ipv6; test_selfcheck; test_rollback; test_notify; test_fallback; test_install_telegram ;;
     *) echo "неизвестный аргумент: $1" >&2; exit 2 ;;
 esac
 
