@@ -549,6 +549,10 @@ class Handler(BaseHTTPRequestHandler):
         # неверный адрес выхода сообщает текстом ошибки, этому журналу проще верить.
         with open("/tmp/seen", "a") as seen:
             seen.write(self.client_address[0] + "\n")
+        # Пробы xray идут через все релеи сразу и о выборе релея не говорят.
+        if self.path != "/generate_204":
+            with open("/tmp/seen-clients", "a") as seen:
+                seen.write(self.client_address[0] + "\n")
     def do_POST(self):
         # Уведомления: кто прислал и что. Адрес показывает, шло ли через каскад.
         import json
@@ -823,11 +827,15 @@ panel_no_tproxy() {
 }
 
 web_forget() {
-    docker exec smoke-canary-web sh -c ': > /tmp/seen'
+    docker exec smoke-canary-web sh -c ': > /tmp/seen; : > /tmp/seen-clients'
 }
 
 web_saw() {
     docker exec smoke-canary-web grep -qxF "$1" /tmp/seen
+}
+
+web_saw_client() {
+    docker exec smoke-canary-web grep -qxF "$1" /tmp/seen-clients
 }
 
 panel_config_falls_back_to() {
@@ -876,23 +884,35 @@ assert [b["tag"] for b in config["routing"]["balancers"]] == ["relays", "relays-
     fi
     pass "xray выбрал живой релей, канарейка зелёная"
 
-    # Останавливаем тот, через который идёт трафик сейчас: иначе проверять нечего.
-    local exit_ip standby t0
-    exit_ip="$(canary_field canary_exit_ip)"
-    case "$exit_ip" in
-        5.5.77.20) standby=5.5.77.21; docker stop -t 0 smoke-canary-relay >/dev/null ;;
-        5.5.77.21) standby=5.5.77.20; docker stop -t 0 smoke-canary-relay2 >/dev/null ;;
-        *) fail "адрес выхода не адрес релея: $exit_ip"; return ;;
-    esac
+    # Резервный - запас: пока основной жив, через резервный не идёт ничего. Ждём
+    # несколько проб: по одной первой выбор мог совпасть случайно.
+    local primary=5.5.77.20 standby=5.5.77.21 t0
+    wait_for 30 canary_exits_via "$primary" || fail "трафик не пошёл через основной релей"
+    web_forget
+    sleep_seconds 25
+    web_saw_client "$primary" && ! web_saw_client "$standby" \
+        && pass "оба релея живы: весь трафик идёт через основной" \
+        || fail "оба релея живы, а трафик идёт через резервный"
+
+    docker stop -t 0 smoke-canary-relay >/dev/null
     t0="$(date +%s)"
     if wait_for 30 canary_exits_via "$standby"; then
-        pass "канарейка восстановилась через второй релей за $(( $(date +%s) - t0 )) с"
+        pass "основной упал: канарейка восстановилась через резервный за $(( $(date +%s) - t0 )) с"
     else
-        fail "за 30 с канарейка не перешла на второй релей"
+        fail "за 30 с канарейка не перешла на резервный релей"
         canary_field canary_exit_ip; canary_field canary_error
         cat "$dir/data/canary/result.json"
         docker exec "$c" xray api bi -server=127.0.0.1:10086 relays
     fi
+
+    docker start smoke-canary-relay >/dev/null
+    t0="$(date +%s)"
+    wait_for 60 canary_exits_via "$primary" \
+        && pass "основной вернулся: трафик снова через него за $(( $(date +%s) - t0 )) с" \
+        || fail "за 60 с трафик не вернулся на основной релей"
+    # Дальше проверяется работа на одном резервном.
+    docker stop -t 0 smoke-canary-relay >/dev/null
+    wait_for 30 canary_exits_via "$standby" || fail "стенд: повторный переход на резервный не случился"
 
     # --- смерть xray панели ---
     local pid
@@ -929,10 +949,7 @@ assert [b["tag"] for b in config["routing"]["balancers"]] == ["relays", "relays-
         || fail "клиенты не вернулись на релей"
 
     # --- direct, релеи мертвы, xray жив ---
-    case "$standby" in
-        5.5.77.20) docker stop -t 0 smoke-canary-relay >/dev/null ;;
-        5.5.77.21) docker stop -t 0 smoke-canary-relay2 >/dev/null ;;
-    esac
+    docker stop -t 0 smoke-canary-relay2 >/dev/null
     web_forget
     wait_for 40 web_saw 5.5.77.30 \
         && pass "direct: все релеи мертвы, выход с адреса панели" \
@@ -1600,7 +1617,7 @@ test_notify() {
     local json='Content-Type: application/json' dir="$WORKDIR/notify"
 
     curl -kfsS -o /dev/null -X PUT "$api" -H "$auth" -H "$json" \
-        -d '{"webhook_url":"http://5.5.77.10/hook","telegram_chat_id":"42","telegram_token":"123:smoke"}' \
+        -d '{"webhook_url":"http://5.5.77.10/hook","telegram_chat_id":"42","telegram_token":"123:smoke","templates":{"canary_up":"Свой текст: {сервер} ожил"}}' \
         || { fail "настройки уведомлений не сохранились"; return; }
     [ "$(stat -c %a "$dir/data/notify.json")" = 600 ] && pass "файл настроек с правами 600" \
         || fail "права notify.json: $(stat -c %a "$dir/data/notify.json")"
@@ -1615,19 +1632,19 @@ test_notify() {
 
     # --- релей лёг: канарейка красная, отправка уходит напрямую ---
     docker stop smoke-canary-relay >/dev/null
-    if wait_for 90 hook_has '5.5.77.30 /hook*канарейка упала'; then
+    if wait_for 90 hook_has '5.5.77.30 /hook*каскад не работает'; then
         pass "канарейка упала: сообщение пришло, каскад лежит, ушло напрямую"
     else
         fail "нет сообщения о падении канарейки: $(hook_log)"
     fi
     local count
     sleep_seconds 10
-    count="$(hook_log | grep -c ' /hook .*канарейка упала' || true)"
+    count="$(hook_log | grep -c ' /hook .*каскад не работает' || true)"
     [ "$count" = 1 ] && pass "о падении сообщено один раз" || fail "сообщений о падении: $count"
 
     docker start smoke-canary-relay >/dev/null
-    if wait_for 90 hook_has 'канарейка восстановилась'; then
-        pass "канарейка восстановилась: сообщение пришло"
+    if wait_for 90 hook_has 'Свой текст: * ожил'; then
+        pass "канарейка восстановилась: пришло сообщение со своим текстом"
     else
         fail "нет сообщения о восстановлении: $(hook_log)"
     fi
@@ -1635,7 +1652,7 @@ test_notify() {
     # --- снесённые правила ---
     docker exec smoke-canary-panel sh -c 'iptables-save -t mangle | grep -e "-j TPROXY" | sed "s/^-A /-D /" \
         | while read -r rule; do eval "iptables -t mangle $rule"; done'
-    if wait_for 60 hook_has 'правила фаервола снесли'; then
+    if wait_for 60 hook_has 'правила фаервола удалила'; then
         pass "восстановление правил: сообщение пришло"
     else
         fail "нет сообщения о восстановлении правил: $(hook_log)"

@@ -5,6 +5,7 @@
 откат на прошлую версию панели не теряет основной релей: она читает столбцы
 server_config и про таблицу cascade_relays не знает.
 """
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -146,6 +147,30 @@ class ConfigTests(unittest.TestCase):
         config = cascade.build_xray_config(A, reserves=[B], all_down="block")
         for balancer in config["routing"]["balancers"]:
             self.assertEqual(balancer["fallbackTag"], "cascade-out")
+
+    def test_reserve_is_fallback_not_balancer(self):
+        # leastPing отдавал трафик самому быстрому релею, то есть и резервному.
+        config = cascade.build_xray_config(A, reserves=[B, B])
+        for balancer in config["routing"]["balancers"]:
+            strategy = balancer["strategy"]
+            self.assertEqual(strategy["type"], "leastLoad")
+            self.assertEqual(strategy["settings"]["expected"], 1)
+
+            def cost(tag):
+                for item in strategy["settings"]["costs"]:
+                    if re.search(item["match"], tag):
+                        return item["value"]
+                return 1
+
+            costs = [cost(tag) for tag in ("cascade-out", "cascade-out-2", "cascade-out-3", "cascade-out-20")]
+            self.assertEqual(costs[0], 1)
+            self.assertLess(costs[1], costs[2])
+            self.assertEqual(costs[2], costs[3])
+
+    def test_reserve_cost_fits_int64(self):
+        # xray хранит разброс * sqrt(цены) в int64. Разброс не больше половины таймаута.
+        worst = float(cascade.OBSERVE_TIMEOUT.rstrip("s")) * 1e9 / 2
+        self.assertLess(worst * cascade.OTHER_RESERVES_COST ** 0.5, 2 ** 63)
 
     def test_probe_url_goes_to_observatory(self):
         with mock.patch.object(cascade.settings, "cascade_probe_url", "http://example.test/204"):

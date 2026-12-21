@@ -142,7 +142,7 @@ def supervise(stop_event) -> None:
                 continue
             _record(server, True)
             print(f"[awg-supervisor] интерфейс {gone} снова поднят")
-            notify.event("awg_restart", f"интерфейс {gone} пропал и поднят заново надзором")
+            notify.event("awg_restart", {"интерфейс": gone})
             backoff = BACKOFF_START_SECONDS
         except Exception as exc:  # надзор не должен умирать от одной ошибки
             print(f"[awg-supervisor] ошибка: {exc}")

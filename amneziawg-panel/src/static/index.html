@@ -263,11 +263,10 @@
                 </div>
               </div>
               <p class="field-hint">
-                Починка возвращает на интерфейс адрес этого сервера, если он пропал
-                (DHCPv6 хостера не выдал). После перезагрузки сервера адрес вернётся в первую
-                минуту; закрепить его в настройках сети хоста - командой ниже.
+                <strong>Чинить автоматически</strong> - если IPv6-адрес этого сервера пропал,
+                панель сама вернёт его в течение минуты, в том числе после перезагрузки.
               </p>
-              <div id="ipv6-status" class="key-display" style="margin-top:6px;">—</div>
+              <div id="ipv6-status" class="cascade-checklist"></div>
               <div class="server-actions" style="margin-top:4px;">
                 <button type="button" id="ipv6-check-btn" class="btn btn-sm">Проверить IPv6</button>
                 <button type="button" id="ipv6-repair-btn" class="btn btn-sm">Починить</button>
@@ -276,11 +275,11 @@
             <div class="field-group">
               <span class="eyebrow">Резервные релеи</span>
               <p class="field-hint" style="margin-top:6px;">
-                Xray каждые несколько секунд проверяет все релеи и ведёт новые
-                соединения через самый быстрый из живых. Если основной перестал
-                отвечать, клиенты переходят на резервный в пределах 30 секунд.
+                Резервный релей включается, только если основной перестал отвечать:
+                клиенты переходят на него в пределах 30 секунд. Когда основной снова
+                отвечает, новые соединения сами возвращаются на него.
               </p>
-              <div id="cascade-relays" class="key-display" style="margin-top:6px;">—</div>
+              <div id="cascade-relays" class="cascade-checklist"></div>
               <div class="field-row" style="margin-top:8px;">
                 <div class="field">
                   <label for="f-relay-sync-url">Адрес релея</label>
@@ -430,30 +429,54 @@
           </div>
           <div class="panel-body">
             <p class="field-hint" style="margin-top:0;">
-              Сообщение приходит только при смене состояния: канарейка упала или
-              восстановилась, переключение релея, перезапуск интерфейса надзором,
-              восстановление правил, несовпадение отпечатка релея, обновление, сбой
-              бэкапа. Отправка идёт через каскад, а если он недоступен - напрямую.
+              Панель напишет вам, когда что-то сломалось или снова заработало. Одно событие -
+              одно сообщение, без повторов.
             </p>
             <div class="field-group">
-              <div class="field">
-                <label for="notify-webhook">Webhook (POST с JSON <code>{"text": "..."}</code>)</label>
-                <input id="notify-webhook" placeholder="https://example.com/hook" autocomplete="off" />
-              </div>
+              <span class="eyebrow">Куда присылать: Telegram</span>
+              <ol class="notify-steps">
+                <li>Откройте в Telegram <a href="https://t.me/BotFather" target="_blank" rel="noopener">@BotFather</a>,
+                  отправьте <code>/newbot</code>, придумайте боту имя и адрес, который кончается на <code>bot</code>.
+                  В ответ придёт токен, вставьте его ниже.</li>
+                <li>Откройте своего нового бота и нажмите «Старт», иначе он не сможет вам писать.</li>
+                <li>Откройте <a href="https://t.me/userinfobot" target="_blank" rel="noopener">@userinfobot</a>,
+                  он пришлёт ваш ID. Вставьте число ниже.</li>
+                <li>Нажмите «Сохранить и проверить»: в Telegram должно прийти сообщение.</li>
+              </ol>
               <div class="field-row">
                 <div class="field">
-                  <label for="notify-token">Токен Telegram-бота</label>
+                  <label for="notify-token">Токен бота</label>
                   <input id="notify-token" type="password" autocomplete="off" />
                 </div>
                 <div class="field">
-                  <label for="notify-chat">ID чата Telegram</label>
-                  <input id="notify-chat" autocomplete="off" />
+                  <label for="notify-chat">Ваш ID</label>
+                  <input id="notify-chat" placeholder="123456789" autocomplete="off" />
                 </div>
               </div>
+              <details class="notify-more" id="notify-webhook-box">
+                <summary>Отправлять ещё и в другую программу (необязательно)</summary>
+                <div class="field">
+                  <label for="notify-webhook">Адрес, на который слать сообщения (webhook)</label>
+                  <input id="notify-webhook" placeholder="https://example.com/hook" autocomplete="off" />
+                  <p class="field-hint">
+                    Нужен, только если у вас есть своя программа или сервис, который принимает
+                    сообщения по ссылке. Для Telegram оставьте пустым. Панель отправит туда
+                    POST-запрос с телом <code>{"text": "текст сообщения"}</code>.
+                  </p>
+                </div>
+              </details>
+            </div>
+            <div class="field-group">
+              <span class="eyebrow">О чём присылать и каким текстом</span>
+              <p class="field-hint" style="margin-top:6px;">
+                Тексты уже готовы, менять их необязательно. Снимите галочку, чтобы не получать
+                сообщение, или нажмите на название, чтобы изменить текст.
+              </p>
+              <div id="notify-events"></div>
             </div>
             <div class="server-actions" style="margin-top:14px;">
               <button type="button" id="notify-save-btn" class="btn btn-primary btn-sm">Сохранить</button>
-              <button type="button" id="notify-test-btn" class="btn btn-ghost btn-sm">Тестовое сообщение</button>
+              <button type="button" id="notify-test-btn" class="btn btn-ghost btn-sm">Сохранить и проверить</button>
             </div>
           </div>
         </div>

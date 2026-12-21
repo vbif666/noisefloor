@@ -787,46 +787,81 @@ $("restart-btn").addEventListener("click", () => {
 });
 
 /* Связь с релеем по IPv6: проверка и починка (relay_ipv6.py). */
+function checkRow(state, title, detail = "", extra = "") {
+  const mark = { ok: "✓", bad: "✕", wait: "…", todo: "○", off: "○", warn: "!" }[state];
+  return `<div class="check-row is-${state}"><span class="check-mark">${mark}</span>`
+    + `<div class="check-body"><div>${title}</div>${detail ? `<div class="check-detail">${detail}</div>` : ""}</div>${extra}</div>`;
+}
+
 function renderIpv6Status(st) {
   const box = $("ipv6-status");
   if (!box) return;
-  const yesNo = (v) => (v === true ? "да" : v === false ? "нет" : "—");
-  const lines = [];
-  if (st.mode === "off") {
-    lines.push("выключено: к релею по IPv4");
-  } else {
-    lines.push(st.ok ? "<strong>IPv6 работает</strong>" : "<strong>IPv6 не работает</strong>");
+  const off = st.mode === "off";
+  const rows = [];
+  if (off) rows.push(checkRow("off", "Связь по IPv6 выключена", "Панель ходит к релею по IPv4."));
+  else if (!st.checked_at) rows.push(checkRow("wait", "IPv6 ещё не проверялся"));
+  else if (st.ok) rows.push(checkRow("ok", "<strong>IPv6 работает</strong>"));
+  else if ((st.relays || []).some((r) => r.ok)) rows.push(checkRow("warn", "<strong>IPv6 работает не со всеми релеями</strong>"));
+  else rows.push(checkRow("bad", "<strong>IPv6 не работает</strong>",
+    st.mode === "auto" ? "Связь с релеем идёт по IPv4, клиенты этого не заметят." : ""));
+
+  if (st.checked_at) {
+    // При выключенном режиме отсутствие IPv6 не поломка, а просто сведения.
+    const fail = off ? "off" : "bad";
+    const found = st.host_addresses.map(escapeHtml).join("<br>");
+    if (st.own_address && !st.own_present) {
+      rows.push(checkRow(fail, "Адреса этого сервера нет на интерфейсе",
+        `нужен ${escapeHtml(st.own_address)}<br>${found ? `сейчас есть ${found}` : "других IPv6-адресов тоже нет"}`));
+    } else {
+      rows.push(found ? checkRow("ok", "IPv6-адрес этого сервера", found)
+        : checkRow(fail, "У этого сервера нет IPv6-адреса", "Включите IPv6 в панели хостера."));
+    }
+    rows.push(st.default_route ? checkRow("ok", "Выход в интернет по IPv6 есть")
+      : checkRow(fail, "Нет выхода в интернет по IPv6", "Не задан маршрут по умолчанию."));
   }
-  lines.push(`адреса этого сервера: ${escapeHtml(st.host_addresses.join(", ") || "нет")}`
-    + `  ·  маршрут по умолчанию: ${yesNo(st.default_route)}`);
-  if (st.own_address) {
-    lines.push(`вписанный адрес ${escapeHtml(st.own_address)}: ${st.own_present ? "на месте" : "не на интерфейсе"}`);
-  }
-  for (const r of st.relays || []) {
-    const name = `${r.primary ? "основной" : "резервный"} ${escapeHtml(r.host || "")}`;
+
+  for (const r of off ? [] : st.relays || []) {
+    const name = `${r.primary ? "Основной" : "Резервный"} релей ${escapeHtml(r.host || "")}`;
     if (!r.address) {
-      lines.push(`${name}: IPv6 неизвестен`);
+      rows.push(checkRow("todo", name, "IPv6-адрес релея неизвестен"));
       continue;
     }
-    const parts = [`${name} → ${escapeHtml(r.address)}`];
-    if (r.vless_ok !== null) parts.push(`VLESS ${r.vless_ok ? "ok" : "нет"}`);
-    if (r.sync_ok !== null) parts.push(`синхронизация ${r.sync_ok ? "ok" : "нет"}`);
-    if (r.latency_ms !== null) parts.push(`${r.latency_ms} мс`);
-    parts.push(r.via_ipv6 ? "трафик идёт по IPv6" : "трафик идёт по IPv4");
-    lines.push(parts.join("  ·  "));
+    const port = (label, ok) => (ok === null ? "" : `${label}: ${ok ? "отвечает" : "не отвечает"}`);
+    const lines = [
+      escapeHtml(r.address),
+      [port("VLESS", r.vless_ok), port("синхронизация", r.sync_ok),
+        r.latency_ms !== null ? `${r.latency_ms} мс` : ""].filter(Boolean).join(" · "),
+      r.via_ipv6 ? "сейчас связь идёт по IPv6" : "сейчас связь идёт по IPv4",
+      r.ok ? "" : escapeHtml(r.error || ""),
+    ];
+    rows.push(checkRow(r.ok ? "ok" : st.checked_at ? "bad" : "wait", name, lines.filter(Boolean).join("<br>")));
   }
-  for (const p of st.problems || []) lines.push(`<span class="is-error">⚠ ${escapeHtml(p)}</span>`);
+
   if (st.repair) {
     const r = st.repair;
-    const what = r.ok ? (r.actions.join("; ") || "чинить было нечего") : r.error;
-    lines.push(`починка ${timeAgo(new Date(r.at))}: ${escapeHtml(what || "")}`);
+    rows.push(checkRow(r.ok ? "ok" : "bad", `Починка ${timeAgo(new Date(r.at))}`,
+      escapeHtml((r.ok ? r.actions.join("; ") || "чинить было нечего" : r.error) || "")));
   }
-  if (st.mode !== "off" && !st.ok) {
-    lines.push(`на хосте: <code>${escapeHtml(st.fix_command)}</code>`);
+  if (!off && (st.own_address || (st.checked_at && !st.ok))) {
+    rows.push(`<div class="check-command"><p>${st.own_address
+      ? "Чтобы адрес не пропадал после перезагрузки, один раз выполните на этом сервере:"
+      : "Чтобы починить IPv6, выполните на этом сервере:"}</p>
+      <div class="key-display"><code>${escapeHtml(st.fix_command)}</code>
+      <button type="button" class="btn btn-sm" data-copy-command>Копировать</button></div></div>`);
   }
-  if (st.checked_at) lines.push(`проверено ${timeAgo(new Date(st.checked_at))}`);
-  box.innerHTML = lines.map((l) => `<div>${l}</div>`).join("");
+  if (st.checked_at) rows.push(`<div class="check-foot">Проверено ${timeAgo(new Date(st.checked_at))}</div>`);
+  box.innerHTML = rows.join("");
 }
+
+$("ipv6-status").addEventListener("click", async (event) => {
+  if (!event.target.matches("[data-copy-command]")) return;
+  try {
+    await navigator.clipboard.writeText(event.target.parentElement.querySelector("code").textContent);
+    showToast("Команда скопирована");
+  } catch (_) {
+    showToast("Не удалось скопировать - выделите команду вручную", true);
+  }
+});
 
 async function loadIpv6Status() {
   try {
@@ -861,16 +896,20 @@ function renderCascadeRelays(c) {
   if (!box) return;
   const reserves = (c.relays || []).filter((r) => !r.primary);
   if (!reserves.length) {
-    box.textContent = "резервных нет";
+    box.innerHTML = checkRow("off", "Резервных релеев нет");
     return;
   }
   box.innerHTML = reserves.map((r) => {
-    const parts = [escapeHtml(r.host || "ждёт параметры")];
-    if (r.sni) parts.push(`sni ${escapeHtml(r.sni)}`);
-    if (r.ipv6) parts.push(`IPv6 ${escapeHtml(r.ipv6)}${r.via_ipv6 ? " (используется)" : ""}`);
-    if (r.active) parts.push("сейчас через него");
-    if (r.sync_error) parts.push(`синхронизация: ${escapeHtml(r.sync_error)}`);
-    return `<div>${parts.join("  ·  ")} <button type="button" class="btn btn-sm" data-relay-delete="${Number(r.id)}">Удалить</button></div>`;
+    const lines = [
+      r.sni ? `маскировка ${escapeHtml(r.sni)}` : "",
+      r.ipv6 ? `IPv6 ${escapeHtml(r.ipv6)}${r.via_ipv6 ? " (используется)" : ""}` : "",
+      r.sync_error ? `синхронизация: ${escapeHtml(r.sync_error)}` : "",
+    ];
+    const state = r.active ? "warn" : r.sync_error ? "bad" : r.host ? "ok" : "wait";
+    const role = r.active ? "работает вместо основного" : r.host ? "в запасе" : "ждёт параметры от релея";
+    return checkRow(state, `<strong>${escapeHtml(r.host || "Новый релей")}</strong> - ${role}`,
+      lines.filter(Boolean).join("<br>"),
+      `<button type="button" class="btn btn-sm" data-relay-delete="${Number(r.id)}">Удалить</button>`);
   }).join("");
 }
 
@@ -1012,13 +1051,82 @@ $("fallback-save-btn").addEventListener("click", async () => {
    Уведомления
    ========================================================================== */
 
+let notifyEvents = [];
+
 function showNotify(data) {
   $("notify-webhook").value = data.webhook_url;
+  $("notify-webhook-box").open = Boolean(data.webhook_url);
   $("notify-chat").value = data.telegram_chat_id;
   $("notify-token").value = "";
-  $("notify-token").placeholder = data.telegram_token_set ? "сохранён, пустое поле его не меняет" : "";
+  $("notify-token").placeholder = data.telegram_token_set
+    ? "сохранён, пустое поле его не меняет" : "123456789:AAE...";
+  renderNotifyEvents(data.events);
   notifyStatus(data.last_error ? `не доставлено: ${data.last_error}` : "", Boolean(data.last_error));
 }
+
+function renderNotifyEvents(events) {
+  // Перерисовка после сохранения не должна закрывать то, что человек правит.
+  const open = new Set([...document.querySelectorAll(".notify-event details[open]")]
+    .map((el) => el.closest(".notify-event").dataset.key));
+  notifyEvents = events;
+  let group = "";
+  $("notify-events").innerHTML = events.map((e) => {
+    const heading = e.group === group ? "" : `<div class="notify-group">${escapeHtml(e.group)}</div>`;
+    group = e.group;
+    const chips = e.variables.map((v) =>
+      `<button type="button" class="notify-chip" data-insert="{${escapeHtml(v.name)}}"><code>{${escapeHtml(v.name)}}</code> ${escapeHtml(v.title)}</button>`).join("");
+    return `${heading}<div class="notify-event" data-key="${escapeHtml(e.key)}">
+      <input type="checkbox" ${e.enabled ? "checked" : ""} aria-label="Присылать: ${escapeHtml(e.title)}" />
+      <details ${open.has(e.key) ? "open" : ""}>
+        <summary>${escapeHtml(e.title)} <span class="notify-changed">изменён</span></summary>
+        <p class="field-hint">${escapeHtml(e.when)}</p>
+        <div class="field">
+          <label for="notify-text-${escapeHtml(e.key)}">Текст сообщения</label>
+          <textarea id="notify-text-${escapeHtml(e.key)}" rows="4" maxlength="1000" spellcheck="false">${escapeHtml(e.text)}</textarea>
+        </div>
+        <p class="field-hint">Слова в скобках панель заменит на настоящие значения. Нажмите, чтобы вставить:</p>
+        <div class="notify-chips">${chips}</div>
+        <span class="field-hint">Так будет выглядеть сообщение:</span>
+        <div class="notify-preview"></div>
+        <button type="button" class="btn btn-ghost btn-sm" data-reset>Вернуть стандартный текст</button>
+      </details>
+    </div>`;
+  }).join("");
+  document.querySelectorAll(".notify-event").forEach(updateNotifyEvent);
+}
+
+function updateNotifyEvent(box) {
+  const event = notifyEvents.find((e) => e.key === box.dataset.key);
+  const text = box.querySelector("textarea").value.trim() || event.default;
+  const examples = Object.fromEntries(event.variables.map((v) => [v.name, v.example]));
+  box.querySelector(".notify-preview").textContent =
+    text.replace(/\{([А-Яа-яЁёA-Za-z_]+)\}/g, (all, name) => examples[name] ?? all);
+  const changed = text !== event.default;
+  box.querySelector(".notify-changed").hidden = !changed;
+  box.querySelector("[data-reset]").hidden = !changed;
+}
+
+$("notify-events").addEventListener("input", (event) => {
+  if (event.target.matches("textarea")) updateNotifyEvent(event.target.closest(".notify-event"));
+});
+
+$("notify-events").addEventListener("focusin", (event) => {
+  if (event.target.matches("textarea")) event.target.dataset.touched = "1";
+});
+
+$("notify-events").addEventListener("click", (event) => {
+  const chip = event.target.closest("[data-insert]");
+  const reset = event.target.closest("[data-reset]");
+  if (!chip && !reset) return;
+  const box = event.target.closest(".notify-event");
+  const area = box.querySelector("textarea");
+  // Пока в поле не ставили курсор, он стоит в начале, а подстановку ждут в конце.
+  if (chip && !area.dataset.touched) area.setSelectionRange(area.value.length, area.value.length);
+  if (chip) area.setRangeText(chip.dataset.insert, area.selectionStart, area.selectionEnd, "end");
+  else area.value = notifyEvents.find((e) => e.key === box.dataset.key).default;
+  area.focus();
+  updateNotifyEvent(box);
+});
 
 function notifyStatus(text, isError) {
   const status = $("notify-status");
@@ -1038,6 +1146,12 @@ async function loadNotify() {
 async function saveNotify() {
   const body = { webhook_url: $("notify-webhook").value, telegram_chat_id: $("notify-chat").value };
   if ($("notify-token").value) body.telegram_token = $("notify-token").value;
+  const boxes = [...document.querySelectorAll(".notify-event")];
+  // Настройки не загрузились - списка нет, и отправлять пустой значило бы стереть шаблоны.
+  if (boxes.length) {
+    body.templates = Object.fromEntries(boxes.map((box) => [box.dataset.key, box.querySelector("textarea").value]));
+    body.disabled = boxes.filter((box) => !box.querySelector("input").checked).map((box) => box.dataset.key);
+  }
   showNotify(await api("/notify", { method: "PUT", body: JSON.stringify(body) }));
 }
 

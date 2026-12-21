@@ -102,6 +102,16 @@ OBSERVE_INTERVAL = "10s"
 OBSERVE_SAMPLING = 1
 OBSERVE_TIMEOUT = "4s"
 
+# Резервный релей - запас, а не второе плечо. Стратегии «по порядку» в xray нет,
+# её даёт leastLoad с ценами: живые сортируются по разбросу времени ответа (нс),
+# умноженному на корень из цены, и берётся первый. Разброс при таймауте 4 с не
+# больше 2e9 нс, поэтому резервный с корнем 1e7 обгонит основной, только если его
+# разброс меньше 200 нс, а у сети он в тысячи раз больше. Выше корня 1e9
+# подниматься нельзя: произведение xray хранит в int64 (9.2e18), при переполнении
+# оно станет отрицательным, и резервный выиграет всегда.
+FIRST_RESERVE_COST = 1e14
+OTHER_RESERVES_COST = 1e18
+
 # Логи xray: раньше уходили в DEVNULL, и при поломке смотреть было нечего.
 LOG_PATH = DATA_DIR / "cascade-xray.log"
 LOG_MAX_BYTES = 5 * 1024 * 1024
@@ -327,10 +337,10 @@ def _relay_outbound(tag: str, params: dict) -> dict:
 
 
 def _balancing_block(all_down: str) -> dict:
-    """Выбор живого релея.
+    """Основной релей, пока он жив, иначе резервный: см. FIRST_RESERVE_COST.
 
     block тут не исходящий blackhole, а основной релей. До первых результатов
-    проб (секунды после старта xray) leastPing живых не знает и отдаёт
+    проб (секунды после старта xray) leastLoad живых не знает и отдаёт
     fallbackTag, и с blackhole каждый запуск обрывал бы клиентов. То же, если
     адрес проб сам недоступен: релеи исправны, а все выглядят мёртвыми. Если же
     релеи и правда лежат, соединение через основной просто не состоится, с
@@ -339,7 +349,11 @@ def _balancing_block(all_down: str) -> dict:
         return {
             "tag": tag,
             "selector": [RELAY_TAG],
-            "strategy": {"type": "leastPing"},
+            "strategy": {"type": "leastLoad", "settings": {"expected": 1, "costs": [
+                # Без якорей совпадение ищется по подстроке. Берётся первое подошедшее.
+                {"regexp": True, "match": f"^{RELAY_TAG}-2$", "value": FIRST_RESERVE_COST},
+                {"regexp": True, "match": f"^{RELAY_TAG}-", "value": OTHER_RESERVES_COST},
+            ]}},
             "fallbackTag": fallback,
         }
 
@@ -1116,6 +1130,11 @@ def supervise(stop_event) -> None:
 
 def running_relay_count() -> int:
     return len(_running_relays)
+
+
+def primary_relay() -> str | None:
+    """Адрес основного релея в запущенном xray."""
+    return _running_relays.get(RELAY_TAG)
 
 
 def active_relay() -> str | None:

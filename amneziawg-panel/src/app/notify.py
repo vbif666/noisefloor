@@ -9,6 +9,8 @@
 api.telegram.org из России напрямую недоступен, поэтому отправка идёт через
 каскад, с прямой попыткой на случай, если каскад лежит. Если не сработало ни то,
 ни другое, сообщение ждёт в очереди. О падении самой панели сообщает релей.
+
+Тексты лежат в notify_templates.py, администратор меняет их в интерфейсе.
 """
 from __future__ import annotations
 
@@ -20,6 +22,7 @@ import time
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
+from . import notify_templates
 from .config import DATA_DIR, settings
 from .fsutil import atomic_write
 
@@ -36,6 +39,14 @@ _lock = threading.RLock()
 _limiter = None
 _queue: list[str] = []
 _delivery: dict = {"last_sent_at": None, "last_error": None}
+
+# Ответы Telegram, которые человек может исправить сам.
+TELEGRAM_ERRORS = {
+    "400": "неверный ID чата, или вы ещё не написали боту /start",
+    "401": "неверный токен бота",
+    "403": "бот не может вам написать: откройте чат с ним и нажмите /start",
+    "404": "неверный токен бота",
+}
 
 
 class Limiter:
@@ -102,7 +113,14 @@ class Limiter:
         now = self.clock()
         out = []
         for key, item in list(self.pending.items()):
-            if now - item["since"] < item["hold"] or now - self.last_at.get(key, 0) < self.min_interval:
+            if now - item["since"] < item["hold"]:
+                continue
+            if not item["text"]:
+                # Сообщение выключено: смену запоминаем, но лимит на неё не тратим.
+                self.known[key] = item["value"]
+                del self.pending[key]
+                continue
+            if now - self.last_at.get(key, 0) < self.min_interval:
                 continue
             if not self._take_slot(now):
                 break
@@ -125,6 +143,11 @@ def load_config() -> dict:
     if isinstance(saved, dict):
         # Сохранённое важнее .env, и пустое тоже: иначе бота не выключить из интерфейса.
         config.update({k: str(saved[k] or "") for k in config if k in saved})
+    templates = saved.get("templates") if isinstance(saved, dict) else None
+    disabled = saved.get("disabled") if isinstance(saved, dict) else None
+    config["templates"] = {k: v for k, v in templates.items() if isinstance(v, str)} \
+        if isinstance(templates, dict) else {}
+    config["disabled"] = [str(k) for k in disabled] if isinstance(disabled, list) else []
     return config
 
 
@@ -148,7 +171,8 @@ def public_settings() -> dict:
         delivery = dict(_delivery)
         queued = len(_queue)
     return {"webhook_url": config["webhook_url"], "telegram_chat_id": config["telegram_chat_id"],
-            "telegram_token_set": bool(config["telegram_token"]), "queued": queued, **delivery}
+            "telegram_token_set": bool(config["telegram_token"]), "queued": queued,
+            "events": notify_templates.describe(config["templates"], config["disabled"]), **delivery}
 
 
 # --------------------------------------------------------------- отправка ---
@@ -206,7 +230,8 @@ def send(config: dict, text: str) -> str | None:
         url = f"{settings.notify_telegram_api.rstrip('/')}/bot{config['telegram_token']}/sendMessage"
         error = _send_route(url, {"chat_id": config["telegram_chat_id"], "text": text})
         delivered = delivered or error is None
-        errors += [f"telegram: {error}"] if error else []
+        hint = TELEGRAM_ERRORS.get((error or "").rpartition(" ")[2])
+        errors += [f"telegram: {hint or error}"] if error else []
     if not errors and not delivered:
         return "не настроено ни одного канала"
     with _lock:
@@ -217,12 +242,22 @@ def send(config: dict, text: str) -> str | None:
 
 
 def send_test() -> str | None:
-    return send(load_config(), _format("тестовое сообщение"))
+    return send(load_config(), _fill(notify_templates.TEST_TEXT))
 
 
-def _format(text: str) -> str:
+def _fill(template: str, values: dict | None = None) -> str:
     when = datetime.now(timezone.utc).strftime("%H:%M UTC")
-    return f"NOISEFLOOR {socket.gethostname()}, {when}: {text}"
+    return notify_templates.fill(template, {**(values or {}), "сервер": socket.gethostname(), "время": when})
+
+
+def render(key: str, values: dict | None = None) -> str:
+    """Готовый текст уведомления. Пустая строка - администратор его выключил."""
+    config = load_config()
+    if key in config["disabled"]:
+        return ""
+    default = notify_templates.EVENTS[key]["default"]
+    # Текст, от которого после подстановки ничего не осталось, не отправить.
+    return _fill(config["templates"].get(key) or default, values) or _fill(default, values)
 
 
 # ---------------------------------------------------------------- очередь ---
@@ -244,7 +279,7 @@ def limiter() -> Limiter:
 def _enqueue(texts: list[str]) -> None:
     """Пока каналов нет, сообщения не копятся: иначе включение выдало бы старьё."""
     if texts and configured(load_config()):
-        _queue.extend(_format(text) for text in texts)
+        _queue.extend(texts)
         del _queue[:-QUEUE_LIMIT]
 
 
@@ -255,10 +290,13 @@ def _save() -> None:
         print(f"[notify] состояние не сохранено: {exc}")
 
 
-def event(key: str, text: str) -> None:
+def event(key: str, values: dict | None = None) -> None:
     """Разовое событие. Зовётся из надзора, поэтому не бросает исключений и
     ничего не отправляет сама."""
     try:
+        text = render(key, values)
+        if not text:
+            return
         with _lock:
             sent = limiter().event(key, text)
             if sent:
@@ -294,13 +332,13 @@ def _observe_update(lim: Limiter) -> None:
     except (OSError, ValueError, KeyError, TypeError):
         return
     if result.get("rolled_back"):
-        text = f"обновление откатилось: {result.get('message')}"
+        text = render("update_rollback", {"причина": result.get("message")})
     elif not result.get("ok"):
-        text = f"обновление не удалось: {result.get('message')}"
+        text = render("update_failed", {"причина": result.get("message")})
     elif result.get("from") == result.get("to"):
         return
     else:
-        text = f"обновление установлено: {result.get('from')} -> {result.get('to')}"
+        text = render("update_ok", {"было": result.get("from"), "стало": result.get("to")})
     lim.observe("update", finished, text)
 
 
@@ -309,24 +347,27 @@ def _observe_relays(lim: Limiter, db_relays: list) -> None:
     hold = settings.notify_hold_seconds
     if cascade.running_relay_count() >= 2 and cascade.is_running():
         active = cascade.active_relay()
-        lim.observe("relay", active or "none",
-                    f"каскад переключился на релей {active}" if active else "все релеи недоступны",
-                    quiet_first=bool(active), hold=hold)
+        primary = cascade.primary_relay()
+        if not active:
+            text = render("relays_down")
+        elif active == primary:
+            text = render("relay_primary", {"релей": active})
+        else:
+            text = render("relay_reserve", {"релей": active, "основной": primary})
+        lim.observe("relay", active or "none", text, quiet_first=bool(active), hold=hold)
     for relay in db_relays:
         mismatch = PIN_MISMATCH_MARK in (relay.sync_error or "")
         lim.observe(f"pin:{relay.id}", mismatch,
-                    f"отпечаток релея {relay.sync_url} не совпал, синхронизация остановлена"
-                    if mismatch else f"отпечаток релея {relay.sync_url} снова совпадает",
+                    render("pin_mismatch" if mismatch else "pin_ok", {"релей": relay.sync_url}),
                     quiet_first=not mismatch)
 
 
 def _canary_down_text(state: dict) -> str:
     hint = state.get("hint")
     if not hint:
-        return f"канарейка упала: {state['stage']}: {state['error']}"
-    first_step = (hint.get("steps") or [""])[0]
-    text = f"канарейка упала: {hint['title']} ({state['error']})"
-    return f"{text}\nЧто сделать первым: {first_step}" if first_step else text
+        return render("canary_down", {"причина": f"{state['stage']}: {state['error']}", "совет": ""})
+    return render("canary_down", {"причина": f"{hint['title']} ({state['error']})",
+                                  "совет": (hint.get("steps") or [""])[0]})
 
 
 def _observe_canary(lim: Limiter) -> None:
@@ -335,8 +376,7 @@ def _observe_canary(lim: Limiter) -> None:
     if state["ok"] is None:
         return
     lim.observe("canary", state["ok"],
-                "канарейка восстановилась, каскад работает" if state["ok"]
-                else _canary_down_text(state),
+                render("canary_up") if state["ok"] else _canary_down_text(state),
                 quiet_first=state["ok"], hold=settings.notify_hold_seconds)
 
 
@@ -344,9 +384,9 @@ def _observe_backup(lim: Limiter) -> None:
     from . import backup
     state = backup.status()
     if state["last_error"]:
-        lim.observe("backup", False, f"бэкап не удался: {state['last_error']}", quiet_first=False)
+        lim.observe("backup", False, render("backup_failed", {"причина": state["last_error"]}), quiet_first=False)
     elif state["last_success_at"]:
-        lim.observe("backup", True, "бэкап снова создаётся")
+        lim.observe("backup", True, render("backup_ok"))
 
 
 def collect(db) -> None:

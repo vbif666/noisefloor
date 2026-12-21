@@ -225,8 +225,8 @@ button, input, select, textarea {
 }
 
 .field-hint {
-  font-size: 11.5px;
-  color: var(--text-faint);
+  font-size: 12px;
+  color: var(--text-dim);
   margin-top: 6px;
   line-height: 1.5;
 }
@@ -1312,6 +1312,68 @@ canvas.chart-canvas {
   font-size: 12px;
   color: var(--text-dim);
   word-break: break-word;
+}
+
+.check-body { flex: 1; min-width: 0; }
+#ipv6-status, #cascade-relays { gap: 12px; }
+.field-hint + .field-row,
+.field-hint + .field,
+.field-hint + .field-group { margin-top: 12px; }
+.check-row .btn { flex-shrink: 0; align-self: flex-start; }
+.check-command { margin-top: 6px; font-size: 12.5px; color: var(--text-dim); }
+.check-command p { margin: 0 0 6px; }
+.check-command .key-display { justify-content: space-between; background: var(--surface); }
+.check-command code { min-width: 0; word-break: break-word; }
+.check-command .btn { flex-shrink: 0; }
+.check-foot { font-size: 11.5px; color: var(--text-dim); }
+
+/* Уведомления: шаги настройки и список шаблонов. */
+.notify-steps {
+  margin: 8px 0 14px;
+  padding-left: 20px;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.notify-steps li + li { margin-top: 4px; }
+.notify-steps a { color: var(--signal-strong); }
+.notify-more summary { cursor: pointer; font-size: 12.5px; color: var(--text-dim); }
+.notify-more .field { margin-top: 10px; }
+.notify-group { margin: 14px 0 2px; font-size: 12px; color: var(--text-dim); }
+.notify-event {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line-soft);
+}
+.notify-event > input { margin: 3px 0 0; flex-shrink: 0; }
+.notify-event details { flex: 1; min-width: 0; }
+.notify-event summary { cursor: pointer; font-size: 13.5px; }
+.notify-event details[open] summary { font-weight: 600; }
+.notify-event textarea { resize: vertical; line-height: 1.5; }
+.notify-changed { margin-left: 6px; font-size: 11.5px; font-weight: 400; color: var(--signal-strong); }
+.notify-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 12px; }
+.notify-chip {
+  padding: 5px 9px;
+  font-size: 12px;
+  text-align: left;
+  color: var(--text-dim);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.notify-chip:hover { border-color: var(--signal-line); }
+.notify-chip code { color: var(--signal-strong); }
+.notify-preview {
+  margin: 6px 0 10px;
+  padding: 10px 12px;
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  background: var(--surface-2);
+  border-left: 3px solid var(--signal-line);
+  border-radius: var(--radius-sm);
 }
 
 /* Подсказка под упавшей проверкой: простыми словами и по шагам. */

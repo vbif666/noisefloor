@@ -430,6 +430,23 @@ class FallbackUpdate(BaseModel):
     dest: str = Field(min_length=1, max_length=260)
 
 
+class NotifyVariable(BaseModel):
+    name: str
+    title: str
+    example: str
+
+
+class NotifyEvent(BaseModel):
+    key: str
+    group: str
+    title: str
+    when: str
+    default: str
+    text: str
+    enabled: bool
+    variables: list[NotifyVariable]
+
+
 class NotifySettings(BaseModel):
     webhook_url: str
     telegram_chat_id: str
@@ -437,6 +454,7 @@ class NotifySettings(BaseModel):
     queued: int
     last_sent_at: str | None
     last_error: str | None
+    events: list[NotifyEvent]
 
 
 class NotifyUpdate(BaseModel):
@@ -444,6 +462,9 @@ class NotifyUpdate(BaseModel):
     telegram_chat_id: str = Field(default="", max_length=64)
     # None - оставить сохранённый токен, пустая строка - удалить.
     telegram_token: str | None = Field(default=None, max_length=200)
+    # None - не менять. Пустой текст или равный стандартному - вернуть стандартный.
+    templates: dict[str, str] | None = None
+    disabled: list[str] | None = None
 
 
 class BackupStatus(BaseModel):
